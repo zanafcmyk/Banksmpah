@@ -6,6 +6,9 @@ import 'package:path/path.dart' as path;
 import 'package:sqflite/sqflite.dart';
 import 'google_sheets_sync.dart';
 
+const googleServerClientId =
+    '677573182370-e5qnm6g39jp6n6capslngihi0qcvm5hh.apps.googleusercontent.com';
+
 void main() async {
   WidgetsFlutterBinding.ensureInitialized();
   final store = await Store.open();
@@ -337,7 +340,10 @@ class _BankSampahAppState extends State<BankSampahApp> {
   final messengerKey = GlobalKey<ScaffoldMessengerState>();
   final google = GoogleSignIn.instance;
   late final Future<void> googleReady;
-  @override void initState() { super.initState(); googleReady = google.initialize(); }
+  @override void initState() {
+    super.initState();
+    googleReady = google.initialize(serverClientId: googleServerClientId);
+  }
   Future<void> login() async {
     try {
       await googleReady;
