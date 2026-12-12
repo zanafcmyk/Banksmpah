@@ -1,10 +1,15 @@
 # Bank Sampah Digital
 
-Aplikasi Flutter Android untuk pencatatan transaksi Bank Sampah. UI mengikuti proyek Stitch dengan Material 3, palet emerald dan putih, kartu 16 px, serta navigasi empat tab.
+Aplikasi Flutter untuk Android dan Chrome untuk pencatatan transaksi Bank Sampah. UI mengikuti proyek Stitch dengan Material 3, palet emerald dan putih, kartu 16 px, serta navigasi empat tab.
 
 ## Menjalankan
 
-Pasang Flutter SDK dan Android SDK. Karena mesin kerja ini belum memiliki Flutter SDK dan folder platform native belum dihasilkan, dari root proyek jalankan flutter create --platforms=android . satu kali. Setelah itu jalankan flutter pub get dan flutter run.
+Pasang Flutter SDK dan Android SDK. Jalankan `flutter pub get`, lalu:
+
+- Android: pilih perangkat Android di VS Code lalu tekan F5, atau jalankan `flutter run`.
+- Chrome: pilih konfigurasi **Bank Sampah Digital (Chrome)** di VS Code, atau jalankan `flutter run -d chrome --web-hostname localhost --web-port 7357`.
+
+Web menyimpan database lokal di IndexedDB browser. Database Android dan Chrome terpisah; gunakan sinkronisasi Google Sheets agar kedua perangkat berbagi data.
 
 ## Sudah dibuat
 
@@ -16,7 +21,7 @@ Pasang Flutter SDK dan Android SDK. Karena mesin kerja ini belum memiliki Flutte
 
 Login dan sinkronisasi menggunakan Google Sign-In 7.2.0, Drive API v3, dan Sheets API v4. Saat masuk, aplikasi mencari spreadsheet berdasarkan appProperties lalu membuat Database_Bank_Sampah dengan tab Nasabah, Transaksi, dan RiwayatAdminFee bila belum ada. Antrean lokal memakai UUID untuk deduplikasi; impor baris baru memakai cursor lokal, sedangkan kolom status transaksi diperiksa agar pembatalan setor dari HP lain ikut tersinkron.
 
-Untuk mengaktifkan akses Google, siapkan OAuth Android client di Google Cloud untuk application ID com.example.banksampah_digital dan SHA-1 debug/release, lalu aktifkan Google Drive API dan Google Sheets API pada proyek tersebut. Source dan APK dapat dibangun tanpa kredensial; tanpa konfigurasi OAuth, aplikasi tetap berjalan dalam mode lokal dan antrean menunggu sync.
+Untuk mengaktifkan akses Google, siapkan OAuth Android client di Google Cloud untuk application ID `com.example.banksampah_digital` dan SHA-1 debug/release, serta Web client ID yang sama di aplikasi. Aktifkan Google Drive API dan Google Sheets API. Tambahkan `http://localhost` dan `http://localhost:7357` sebagai Authorized JavaScript origins pada Web OAuth client. Untuk hosting, tambahkan origin domain produksi tersebut juga. Tanpa konfigurasi OAuth, aplikasi tetap berjalan dalam mode lokal dan antrean menunggu sinkronisasi.
 
 ## Membangun APK
 

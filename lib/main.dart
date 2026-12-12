@@ -1,16 +1,20 @@
 import 'dart:math';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:google_sign_in/google_sign_in.dart';
 import 'package:path/path.dart' as path;
 import 'package:sqflite/sqflite.dart';
+import 'package:sqflite_common_ffi_web/sqflite_ffi_web.dart';
 import 'google_sheets_sync.dart';
+import 'google_sign_in_button.dart';
 
 const googleServerClientId =
     '677573182370-e5qnm6g39jp6n6capslngihi0qcvm5hh.apps.googleusercontent.com';
 
 void main() async {
   WidgetsFlutterBinding.ensureInitialized();
+  if (kIsWeb) databaseFactory = databaseFactoryFfiWeb;
   final store = await Store.open();
   runApp(BankSampahApp(store: store));
 }
@@ -57,7 +61,7 @@ class Store {
   final Database db;
 
   static Future<Store> open() async {
-    final file = path.join(await getDatabasesPath(), 'banksampah.db');
+    final file = kIsWeb ? 'banksampah.db' : path.join(await getDatabasesPath(), 'banksampah.db');
     final db = await openDatabase(file, version: 1, onCreate: (db, _) async {
       await db.execute('CREATE TABLE nasabah(id TEXT PRIMARY KEY,nama TEXT NOT NULL COLLATE NOCASE UNIQUE,created_at TEXT NOT NULL)');
       await db.execute('''CREATE TABLE transaksi(
@@ -140,7 +144,7 @@ class Store {
         'nominal_kotor': amount, 'persen_admin': type == 'SETOR' && setting.mode == 'PERSEN' ? setting.value : 0,
         'potongan_admin': deduction, 'total_bersih': net, 'status': 'AKTIF',
         'catatan': note.trim(), 'tanggal_waktu': DateTime.now().toIso8601String(),
-        'source_device': 'Android', 'sync_status': 'PENDING', 'saldo_sebelum': before,
+        'source_device': kIsWeb ? 'Web' : 'Android', 'sync_status': 'PENDING', 'saldo_sebelum': before,
         'saldo_sesudah': type == 'SETOR' ? before + net : before - net});
     });
   }
@@ -247,7 +251,7 @@ class Store {
       if (!remoteFeeIds.contains(id) && !isDuplicateInitial) {
         feeAdds.add([
           id, f['mode_lama'], f['nilai_lama'], f['mode'], f['nilai_baru'],
-          f['catatan'], f['diubah_pada'], 'Android', now,
+          f['catatan'], f['diubah_pada'], kIsWeb ? 'Web' : 'Android', now,
         ]);
       }
       feeSyncIds.add(id);
@@ -333,6 +337,8 @@ class BankSampahApp extends StatefulWidget {
 }
 class _BankSampahAppState extends State<BankSampahApp> {
   bool entered = false;
+  bool googleInitialized = false;
+  String? googleInitializationError;
   String account = '';
   GoogleSignInAccount? googleAccount;
   GoogleSheetsSync? sheets;
@@ -342,7 +348,37 @@ class _BankSampahAppState extends State<BankSampahApp> {
   late final Future<void> googleReady;
   @override void initState() {
     super.initState();
-    googleReady = google.initialize(serverClientId: googleServerClientId);
+    googleReady = initializeGoogle();
+  }
+  Future<void> initializeGoogle() async {
+    try {
+      await google.initialize(
+        clientId: kIsWeb ? googleServerClientId : null,
+        serverClientId: kIsWeb ? null : googleServerClientId,
+      );
+      if (kIsWeb) {
+        google.authenticationEvents.listen((event) {
+          if (event is GoogleSignInAuthenticationEventSignIn && mounted) {
+            setState(() {
+              account = event.user.email;
+              googleAccount = event.user;
+              entered = true;
+            });
+            messengerKey.currentState?.showSnackBar(const SnackBar(
+              content: Text('Akun Google tersambung. Buka Pengaturan untuk menghubungkan Google Sheets.'),
+            ));
+          }
+        }, onError: (Object error) {
+          if (mounted) messengerKey.currentState?.showSnackBar(
+            SnackBar(content: Text('Login Google gagal: $error')),
+          );
+        });
+      }
+      if (mounted) setState(() => googleInitialized = true);
+    } catch (e) {
+      googleInitializationError = e.toString();
+      if (mounted) setState(() {});
+    }
   }
   Future<void> login() async {
     try {
@@ -411,13 +447,16 @@ class _BankSampahAppState extends State<BankSampahApp> {
         enabledBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(12), borderSide: const BorderSide(color: border)))),
     home: entered ? Shell(store: widget.store, email: account, sheets: sheets, spreadsheetId: spreadsheetId,
       spreadsheetUrl: spreadsheetUrl, onSync: syncNow, onLogout: logout)
-      : Login(onLogin: login, onLocal: () => setState(() { account = 'Mode lokal'; entered = true; })),
+      : Login(onLogin: login, onLocal: () => setState(() { account = 'Mode lokal'; entered = true; }),
+          googleReady: googleInitialized, googleError: googleInitializationError),
   );
 }
 
 class Login extends StatelessWidget {
-  const Login({super.key, required this.onLogin, required this.onLocal});
+  const Login({super.key, required this.onLogin, required this.onLocal, required this.googleReady, this.googleError});
   final VoidCallback onLogin, onLocal;
+  final bool googleReady;
+  final String? googleError;
   @override Widget build(BuildContext context) => Scaffold(body: SafeArea(child: Center(
     child: SingleChildScrollView(padding: const EdgeInsets.all(24), child: ConstrainedBox(
       constraints: const BoxConstraints(maxWidth: 440), child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
@@ -426,13 +465,21 @@ class Login extends StatelessWidget {
         const SizedBox(height: 30),
         const Text('Bank Sampah Digital', style: TextStyle(fontSize: 30, height: 1.15, fontWeight: FontWeight.w800, color: ink)),
         const SizedBox(height: 10),
-        const Text('Database tersimpan otomatis di Google Sheets Anda', style: TextStyle(fontSize: 16, height: 1.5, color: muted)),
+         Text(kIsWeb
+           ? 'Masuk dengan Google, lalu hubungkan spreadsheet dari menu Pengaturan.'
+           : 'Database tersimpan otomatis di Google Sheets Anda',
+           style: const TextStyle(fontSize: 16, height: 1.5, color: muted)),
         const SizedBox(height: 28),
         Card(child: Padding(padding: const EdgeInsets.all(20), child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
           const Text('Masuk Akun Pengurus', style: TextStyle(fontSize: 20, fontWeight: FontWeight.w700, color: ink)),
           const SizedBox(height: 8), const Text('Gunakan satu akun Google bersama agar pencatatan petugas tersinkron.', style: TextStyle(color: muted, height: 1.4)),
           const SizedBox(height: 20), SizedBox(width: double.infinity, height: 54,
-            child: FilledButton.icon(onPressed: onLogin, icon: const Icon(Icons.login), label: const Text('Masuk dengan Google'))),
+            child: kIsWeb
+              ? googleReady ? buildGoogleSignInWebButton()
+                : googleError == null ? const Center(child: CircularProgressIndicator())
+                : Center(child: Text('Login Google tidak siap: $googleError', textAlign: TextAlign.center))
+              : FilledButton.icon(
+              onPressed: onLogin, icon: const Icon(Icons.login), label: const Text('Masuk dengan Google'))),
           const SizedBox(height: 8), SizedBox(width: double.infinity,
             child: OutlinedButton(onPressed: onLocal, child: const Text('Buka aplikasi dalam mode lokal'))),
         ]))),
@@ -765,8 +812,10 @@ class _SettingsState extends State<Settings> {
           await Clipboard.setData(ClipboardData(text: widget.spreadsheetUrl!));
           if (context.mounted) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Link spreadsheet disalin.')));
         })),
-      ListTile(leading: const Icon(Icons.sync, color: teal), title: const Text('Sinkronisasi penuh'),
-        subtitle: const Text('Kirim antrean lokal dan ambil pembaruan dari HP lain'),
+       ListTile(leading: const Icon(Icons.sync, color: teal), title: const Text('Sinkronisasi penuh'),
+         subtitle: Text(widget.spreadsheetId == null
+           ? 'Ketuk untuk menghubungkan Google Sheets'
+           : 'Kirim antrean lokal dan ambil pembaruan dari perangkat lain'),
         trailing: IconButton(onPressed: syncing ? null : syncNow,
           icon: syncing ? const SizedBox.square(dimension: 20, child: CircularProgressIndicator(strokeWidth: 2)) : const Icon(Icons.sync))),
       FutureBuilder<int>(future: widget.store.pendingCount(), builder: (context, snap) => ListTile(
