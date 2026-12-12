@@ -1,6 +1,6 @@
 import 'dart:math';
 import 'package:flutter/foundation.dart';
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:google_sign_in/google_sign_in.dart';
 import 'package:path/path.dart' as path;
@@ -35,7 +35,7 @@ String rupiah(num n) {
     if (i > 0 && (digits.length - i) % 3 == 0) out.write('.');
     out.write(digits[i]);
   }
-  return 'Rp ' + (n < 0 ? '-' : '') + out.toString();
+  return 'Rp ${n < 0 ? '-' : ''}$out';
 }
 
 String newId() {
@@ -44,8 +44,7 @@ String newId() {
   bytes[6] = (bytes[6] & 15) | 64;
   bytes[8] = (bytes[8] & 63) | 128;
   final hex = bytes.map((b) => b.toRadixString(16).padLeft(2, '0')).join();
-  return hex.substring(0, 8) + '-' + hex.substring(8, 12) + '-' +
-      hex.substring(12, 16) + '-' + hex.substring(16, 20) + '-' + hex.substring(20);
+  return '${hex.substring(0, 8)}-${hex.substring(8, 12)}-${hex.substring(12, 16)}-${hex.substring(16, 20)}-${hex.substring(20)}';
 }
 
 class Fee {
@@ -53,7 +52,7 @@ class Fee {
   final String mode;
   final double value;
   int cut(int gross) => mode == 'PERSEN' ? (gross * value / 100).round() : value.round();
-  String get label => mode == 'PERSEN' ? value.toStringAsFixed(value % 1 == 0 ? 0 : 1) + '%' : rupiah(value);
+  String get label => mode == 'PERSEN' ? '${value.toStringAsFixed(value % 1 == 0 ? 0 : 1)}%' : rupiah(value);
 }
 
 class Store {
@@ -136,7 +135,7 @@ class Store {
       final before = b.round();
       final frow = (await tx.query('pengaturan', where: 'id=1', limit: 1)).first;
       final setting = Fee(frow['mode'] as String, (frow['nilai'] as num).toDouble());
-      if (type == 'TARIK' && amount > before) throw Exception('Saldo tersedia hanya ' + rupiah(before) + '.');
+      if (type == 'TARIK' && amount > before) throw Exception('Saldo tersedia hanya ${rupiah(before)}.');
       final deduction = type == 'SETOR' ? setting.cut(amount) : 0;
       final net = type == 'SETOR' ? max(0, amount - deduction) : amount;
       await tx.insert('transaksi', {'id': newId(), 'tipe': type, 'nasabah_id': person['id'],
@@ -198,9 +197,9 @@ class Store {
       final rowNumber = remoteCustomerIds.length + customerAdds.length + 1;
       customerAdds.add([
         id, c['nama'], c['created_at'], c['created_at'],
-        '=SUMIFS(Transaksi!I:I,Transaksi!C:C,A' + rowNumber.toString() + ',Transaksi!B:B,"SETOR",Transaksi!J:J,"AKTIF")',
-        '=SUMIFS(Transaksi!I:I,Transaksi!C:C,A' + rowNumber.toString() + ',Transaksi!B:B,"TARIK",Transaksi!J:J,"AKTIF")',
-        '=E' + rowNumber.toString() + '-F' + rowNumber.toString(),
+        '=SUMIFS(Transaksi!I:I,Transaksi!C:C,A$rowNumber,Transaksi!B:B,"SETOR",Transaksi!J:J,"AKTIF")',
+        '=SUMIFS(Transaksi!I:I,Transaksi!C:C,A$rowNumber,Transaksi!B:B,"TARIK",Transaksi!J:J,"AKTIF")',
+        '=E$rowNumber-F$rowNumber',
       ]);
     }
     await api.append(spreadsheetId, 'Nasabah!A:G', customerAdds);
@@ -218,8 +217,8 @@ class Store {
       final id = t['id'] as String;
       final remoteRow = transactionRows[id];
       if (remoteRow != null) {
-        await api.update(spreadsheetId, 'Transaksi!J' + remoteRow.toString(), [[t['status']]]);
-        await api.update(spreadsheetId, 'Transaksi!N' + remoteRow.toString(), [[now]]);
+        await api.update(spreadsheetId, 'Transaksi!J$remoteRow', [[t['status']]]);
+        await api.update(spreadsheetId, 'Transaksi!N$remoteRow', [[now]]);
       } else {
         transactionAdds.add([
           id, t['tipe'], t['nasabah_id'], t['nasabah_nama'], t['jumlah_kg'],
@@ -267,7 +266,7 @@ class Store {
 
     // Pull only rows added since this device's last successful import.
     final customerCursor = await _cursor('Nasabah');
-    final customerDelta = await api.values(spreadsheetId, 'Nasabah!A' + (customerCursor + 1).toString() + ':G');
+    final customerDelta = await api.values(spreadsheetId, 'Nasabah!A${customerCursor + 1}:G');
     for (final row in customerDelta) {
       if (_cell(row, 0).isEmpty || _cell(row, 1).isEmpty) continue;
       await db.insert('nasabah', {
@@ -278,7 +277,7 @@ class Store {
 
     final transactionCursor = await _cursor('Transaksi');
     final transactionDelta = await api.values(spreadsheetId,
-        'Transaksi!A' + (transactionCursor + 1).toString() + ':N');
+        'Transaksi!A${transactionCursor + 1}:N');
     for (final row in transactionDelta) {
       if (_cell(row, 0).isEmpty || _cell(row, 1).isEmpty) continue;
       await db.insert('transaksi', {
@@ -310,7 +309,7 @@ class Store {
 
     final feeCursor = await _cursor('RiwayatAdminFee');
     final feeDelta = await api.values(spreadsheetId,
-        'RiwayatAdminFee!A' + (feeCursor + 1).toString() + ':I');
+        'RiwayatAdminFee!A${feeCursor + 1}:I');
     for (final row in feeDelta) {
       if (_cell(row, 0).isEmpty) continue;
       await db.insert('riwayat_admin', {
@@ -369,9 +368,11 @@ class _BankSampahAppState extends State<BankSampahApp> {
             ));
           }
         }, onError: (Object error) {
-          if (mounted) messengerKey.currentState?.showSnackBar(
+          if (mounted) {
+            messengerKey.currentState?.showSnackBar(
             SnackBar(content: Text('Login Google gagal: $error')),
           );
+          }
         });
       }
       if (mounted) setState(() => googleInitialized = true);
@@ -395,7 +396,8 @@ class _BankSampahAppState extends State<BankSampahApp> {
       } catch (e) {
         setupError = e.toString();
       }
-      if (mounted) setState(() {
+      if (mounted) {
+        setState(() {
         account = user.email;
         googleAccount = user;
         entered = true;
@@ -403,6 +405,7 @@ class _BankSampahAppState extends State<BankSampahApp> {
         spreadsheetId = info?.id;
         spreadsheetUrl = info?.url;
       });
+      }
       if (setupError != null && mounted) {
         messengerKey.currentState?.showSnackBar(SnackBar(content: Text('Akun masuk, tetapi database Google Sheets belum siap: $setupError')));
       }
@@ -431,9 +434,11 @@ class _BankSampahAppState extends State<BankSampahApp> {
   Future<void> logout() async {
     await google.signOut();
     sheets?.close();
-    if (mounted) setState(() {
+    if (mounted) {
+      setState(() {
       account = ''; entered = false; googleAccount = null; sheets = null; spreadsheetId = null; spreadsheetUrl = null;
     });
+    }
   }
   @override Widget build(BuildContext context) => MaterialApp(
     title: 'Bank Sampah Digital', debugShowCheckedModeBanner: false, scaffoldMessengerKey: messengerKey,
@@ -616,9 +621,9 @@ class _EntryFormState extends State<EntryForm> {
       body: ListView(padding: const EdgeInsets.all(16), children: [
         const FieldLabel('Nama Nasabah'), TextField(controller: name, decoration: const InputDecoration(prefixIcon: Icon(Icons.person_search), hintText: 'Ketik nama nasabah...')),
         ...matches.map((p) => ListTile(dense: true, leading: const CircleAvatar(backgroundColor: mint, child: Icon(Icons.person, color: green)),
-          title: Text(p['nama'] as String), subtitle: Text('Saldo: ' + rupiah(p['saldo'] as num)),
+          title: Text(p['nama'] as String), subtitle: Text('Saldo: ${rupiah(p['saldo'] as num)}'),
           onTap: () => setState(() { selected = p; name.text = p['nama'] as String; }))),
-        if (deposit && name.text.isNotEmpty && matches.isEmpty) ListTile(leading: const Icon(Icons.person_add, color: green), title: Text('+ Tambah nasabah baru: ' + name.text)),
+        if (deposit && name.text.isNotEmpty && matches.isEmpty) ListTile(leading: const Icon(Icons.person_add, color: green), title: Text('+ Tambah nasabah baru: ${name.text}')),
         if (!deposit && selected != null) Card(color: mint, child: ListTile(title: const Text('Saldo Tersedia', style: TextStyle(color: teal)),
           subtitle: Text(rupiah(balance), style: const TextStyle(fontSize: 24, fontWeight: FontWeight.w800, color: teal)),
           trailing: TextButton(onPressed: () => amount.text = balance.toString(), child: const Text('Tarik Semua')))),
@@ -628,12 +633,12 @@ class _EntryFormState extends State<EntryForm> {
           Card(color: mint, child: Padding(padding: const EdgeInsets.all(16), child: Column(children: [
             const Align(alignment: Alignment.centerLeft, child: Text('Rincian Otomatis', style: TextStyle(fontWeight: FontWeight.w800, color: teal))),
             const SizedBox(height: 12), line('Harga Kotor', rupiah(amountValue)),
-            line('Potongan Admin (' + fee.label + ')', '- ' + rupiah(cut)),
+            line('Potongan Admin (${fee.label})', '- ${rupiah(cut)}'),
             const Divider(), line('Masuk Saldo Nasabah (Bersih)', rupiah(max(0, amountValue-cut)), color: green, bold: true),
           ]))),
         ] else ...[
           const FieldLabel('Nominal Penarikan (Rp)'), TextField(controller: amount, keyboardType: TextInputType.number, decoration: const InputDecoration(prefixText: 'Rp ', hintText: 'Nominal penarikan')),
-          if (amountValue > balance) Padding(padding: const EdgeInsets.only(top: 8), child: Text('Nominal melebihi saldo ' + rupiah(balance), style: const TextStyle(color: red))),
+          if (amountValue > balance) Padding(padding: const EdgeInsets.only(top: 8), child: Text('Nominal melebihi saldo ${rupiah(balance)}', style: const TextStyle(color: red))),
         ],
         const FieldLabel('Catatan (Opsional)'), TextField(controller: note, minLines: 2, maxLines: 3, decoration: const InputDecoration(hintText: 'Tulis catatan transaksi')),
         const SizedBox(height: 18), SizedBox(height: 54, child: FilledButton(
@@ -673,7 +678,7 @@ class _CustomersState extends State<Customers> {
         else ...list.map((p) { final initials = (p['nama'] as String).split(' ').take(2).map((s) => s.isEmpty ? '' : s[0]).join().toUpperCase();
           return Card(child: ListTile(leading: CircleAvatar(backgroundColor: mint, foregroundColor: green, child: Text(initials)),
             title: Text(p['nama'] as String, style: const TextStyle(fontWeight: FontWeight.w700)),
-            subtitle: Text('Setor ' + rupiah(p['setor'] as num) + ' • Tarik ' + rupiah(p['tarik'] as num)),
+            subtitle: Text('Setor ${rupiah(p['setor'] as num)} • Tarik ${rupiah(p['tarik'] as num)}'),
             trailing: Text(rupiah(p['saldo'] as num), style: const TextStyle(color: green, fontWeight: FontWeight.w800)),
             onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => CustomerDetail(store: widget.store, person: p, changed: widget.changed))))); }),
       ]);
@@ -726,7 +731,7 @@ class _HistoryState extends State<History> {
           chips(['Semua','Hari Ini','Minggu Ini','Bulan Ini'], period, (v) => setState(() => period = v)),
           chips(['AKTIF','BATAL','SEMUA'], status, (v) => setState(() => status = v), {'AKTIF':'Aktif','BATAL':'Batal','SEMUA':'Semua status'}),
           Card(color: mint, child: Padding(padding: const EdgeInsets.all(14), child: Column(children: [
-            line('Total berat', kg.toStringAsFixed(1) + ' kg'), line('Setor bersih', rupiah(sum('SETOR', 'total_bersih'))),
+            line('Total berat', '${kg.toStringAsFixed(1)} kg'), line('Setor bersih', rupiah(sum('SETOR', 'total_bersih'))),
             line('Potongan admin', rupiah(sum('SETOR', 'potongan_admin'))), line('Total penarikan', rupiah(sum('TARIK', 'total_bersih'))),
           ]))),
           if (rows.isEmpty) const Empty(icon: Icons.receipt_long, title: 'Transaksi tidak ditemukan', detail: 'Coba ubah pencarian atau filter.')
@@ -760,7 +765,7 @@ class _WithdrawalsState extends State<Withdrawals> {
         TextField(decoration: const InputDecoration(prefixIcon: Icon(Icons.search), hintText: 'Cari nama atau catatan'), onChanged: (v) => setState(() => query = v)),
         chips(['Semua','Hari Ini','Minggu Ini','Bulan Ini'], period, (v) => setState(() => period = v)),
         Card(color: mint, child: ListTile(title: const Text('Total Penarikan Tercatat', style: TextStyle(color: teal)),
-          subtitle: Text(rupiah(total), style: const TextStyle(fontSize: 22, fontWeight: FontWeight.w800, color: teal)), trailing: Text(rows.length.toString() + ' transaksi'))),
+          subtitle: Text(rupiah(total), style: const TextStyle(fontSize: 22, fontWeight: FontWeight.w800, color: teal)), trailing: Text('${rows.length} transaksi'))),
         if (rows.isEmpty) const Empty(icon: Icons.lock_outline, title: 'Belum ada penarikan', detail: 'Catatan penarikan akan tersimpan di sini.')
         else ...rows.map((r) => EntryCard(row: r, permanent: true, onTap: () => details(context, widget.store, r, () => setState(() {})))),
       ]);
@@ -786,7 +791,7 @@ class _SettingsState extends State<Settings> {
   @override Widget build(BuildContext context) => Scaffold(appBar: AppBar(title: const Text('Pengaturan')), body: ListView(padding: const EdgeInsets.all(16), children: [
     const Text('Potongan Admin', style: TextStyle(fontSize: 20, fontWeight: FontWeight.w800, color: ink)),
     Card(child: Padding(padding: const EdgeInsets.all(16), child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-      Text('Aktif saat ini: ' + current.label, style: const TextStyle(color: teal, fontWeight: FontWeight.w700)),
+      Text('Aktif saat ini: ${current.label}', style: const TextStyle(color: teal, fontWeight: FontWeight.w700)),
       const SizedBox(height: 14), SegmentedButton<String>(segments: const [ButtonSegment(value: 'PERSEN', label: Text('Persen (%)')), ButtonSegment(value: 'TUNAI', label: Text('Tunai (Rp)'))],
         selected: {mode}, onSelectionChanged: (v) => setState(() => mode = v.first)),
       const SizedBox(height: 12), TextField(controller: value, keyboardType: const TextInputType.numberWithOptions(decimal: true),
@@ -798,8 +803,7 @@ class _SettingsState extends State<Settings> {
     const FieldLabel('Riwayat Perubahan Potongan Admin (Permanen)'),
     FutureBuilder<List<Map<String, Object?>>>(future: widget.store.db.query('riwayat_admin', orderBy: 'diubah_pada DESC'),
       builder: (context, snap) => Column(children: (snap.data ?? []).map((r) => Card(child: ListTile(leading: const Icon(Icons.history, color: teal),
-        title: Text(r['nilai_lama'].toString() + (r['mode_lama'] == 'PERSEN' ? '%' : ' Rp') +
-          ' → ' + r['nilai_baru'].toString() + (r['mode'] == 'PERSEN' ? '%' : ' Rp')),
+        title: Text('${r['nilai_lama']}${r['mode_lama'] == 'PERSEN' ? '%' : ' Rp'} → ${r['nilai_baru']}${r['mode'] == 'PERSEN' ? '%' : ' Rp'}'),
         subtitle: Text((r['catatan'] as String?) ?? 'Perubahan admin'), trailing: const Icon(Icons.lock_outline, color: muted)))).toList())),
     const FieldLabel('Database Google Sheets'),
     Card(child: Column(children: [
@@ -820,7 +824,7 @@ class _SettingsState extends State<Settings> {
           icon: syncing ? const SizedBox.square(dimension: 20, child: CircularProgressIndicator(strokeWidth: 2)) : const Icon(Icons.sync))),
       FutureBuilder<int>(future: widget.store.pendingCount(), builder: (context, snap) => ListTile(
         leading: const Icon(Icons.cloud_off_outlined, color: teal), title: const Text('Antrean lokal'),
-        subtitle: Text((snap.data ?? 0).toString() + ' transaksi/perubahan menunggu sinkronisasi'))),
+        subtitle: Text('${snap.data ?? 0} transaksi/perubahan menunggu sinkronisasi'))),
     ])),
     const SizedBox(height: 12),
     SizedBox(width: double.infinity, child: OutlinedButton.icon(
@@ -861,10 +865,7 @@ class EntryCard extends StatelessWidget {
       leading: CircleAvatar(backgroundColor: mint, child: Icon(deposit ? Icons.south_west : Icons.north_east, color: deposit ? green : teal)),
       title: Row(children: [Expanded(child: Text(row['nasabah_nama'] as String, style: const TextStyle(fontWeight: FontWeight.w700))),
         if (canceled) const Pill('BATAL', red)]),
-      subtitle: Text((deposit ? 'Setor • ' + kg.toString().replaceAll('.', ',') + ' kg' : 'Tarik • Permanen') +
-        ' • ' + date.day.toString().padLeft(2,'0') + '/' + date.month.toString().padLeft(2,'0') +
-        ' • ' + (row['sync_status'] == 'SYNCED' ? 'Tersinkron' : 'Menunggu sync') +
-        (((row['catatan'] as String?)?.isNotEmpty ?? false) ? ' • ' + (row['catatan'] as String) : ''),
+      subtitle: Text('${deposit ? 'Setor • ${kg.toString().replaceAll('.', ',')} kg' : 'Tarik • Permanen'} • ${date.day.toString().padLeft(2,'0')}/${date.month.toString().padLeft(2,'0')} • ${row['sync_status'] == 'SYNCED' ? 'Tersinkron' : 'Menunggu sync'}${((row['catatan'] as String?)?.isNotEmpty ?? false) ? ' • ${row['catatan'] as String}' : ''}',
         maxLines: 2, overflow: TextOverflow.ellipsis),
       trailing: Text((deposit ? '+ ' : '- ') + rupiah(net), style: TextStyle(color: deposit ? green : teal, fontWeight: FontWeight.w800, fontSize: 12))));
   }
@@ -874,9 +875,9 @@ Future<void> details(BuildContext context, Store store, Map<String, Object?> row
   final deposit = row['tipe'] == 'SETOR';
   await showModalBottomSheet<void>(context: context, showDragHandle: true, isScrollControlled: true, builder: (sheet) => Padding(
     padding: const EdgeInsets.fromLTRB(20, 4, 20, 24), child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
-      Text('Detail ' + (deposit ? 'Setoran' : 'Penarikan'), style: const TextStyle(fontSize: 20, fontWeight: FontWeight.w800, color: ink)),
+      Text('Detail ${deposit ? 'Setoran' : 'Penarikan'}', style: const TextStyle(fontSize: 20, fontWeight: FontWeight.w800, color: ink)),
       line('Nasabah', row['nasabah_nama'].toString()), line('Nominal kotor', rupiah(row['nominal_kotor'] as num)),
-      if (deposit) line('Potongan admin', '- ' + rupiah(row['potongan_admin'] as num)),
+      if (deposit) line('Potongan admin', '- ${rupiah(row['potongan_admin'] as num)}'),
       line(deposit ? 'Masuk saldo bersih' : 'Nominal tarik', rupiah(row['total_bersih'] as num), color: teal, bold: true),
       line('Saldo sebelum transaksi', rupiah(row['saldo_sebelum'] as num)), line('Saldo sesudah transaksi', rupiah(row['saldo_sesudah'] as num)),
       line('Status sync', (row['sync_status'] ?? 'PENDING').toString()),

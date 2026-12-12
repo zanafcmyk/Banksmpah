@@ -21,7 +21,7 @@ class GoogleSheetsSync {
   static const _driveMime = 'application/vnd.google-apps.spreadsheet';
 
   Map<String, String> get _headers => {
-    'Authorization': 'Bearer ' + accessToken,
+    'Authorization': 'Bearer $accessToken',
     'Content-Type': 'application/json',
   };
 
@@ -30,7 +30,7 @@ class GoogleSheetsSync {
       jsonDecode(response.body) as Map<String, dynamic>;
     if (response.statusCode < 200 || response.statusCode >= 300) {
       final message = (body['error'] as Map<String, dynamic>?)?['message'] ?? response.body;
-      throw Exception('Google API ' + response.statusCode.toString() + ': ' + message.toString());
+      throw Exception('Google API ${response.statusCode}: $message');
     }
     return body;
   }
@@ -50,7 +50,7 @@ class GoogleSheetsSync {
         final id = item['id'] as String;
         await _ensureTabs(id);
         return SpreadsheetInfo(id: id,
-          url: (item['webViewLink'] as String?) ?? 'https://docs.google.com/spreadsheets/d/' + id);
+          url: (item['webViewLink'] as String?) ?? 'https://docs.google.com/spreadsheets/d/$id');
       }
     }
 
@@ -68,17 +68,17 @@ class GoogleSheetsSync {
     ));
     final id = created['spreadsheetId'] as String;
     await _decode(await _client.patch(
-      Uri.https('www.googleapis.com', '/drive/v3/files/' + id, {'fields': 'id,appProperties'}),
+      Uri.https('www.googleapis.com', '/drive/v3/files/$id', {'fields': 'id,appProperties'}),
       headers: _headers,
       body: jsonEncode({'appProperties': {'app': appProperty}}),
     ));
     await _writeInitialHeaders(id);
     return SpreadsheetInfo(id: id,
-      url: (created['spreadsheetUrl'] as String?) ?? 'https://docs.google.com/spreadsheets/d/' + id);
+      url: (created['spreadsheetUrl'] as String?) ?? 'https://docs.google.com/spreadsheets/d/$id');
   }
 
   Future<void> _ensureTabs(String id) async {
-    final uri = Uri.https('sheets.googleapis.com', '/v4/spreadsheets/' + id, {
+    final uri = Uri.https('sheets.googleapis.com', '/v4/spreadsheets/$id', {
       'fields': 'spreadsheetId,sheets.properties.title',
     });
     final body = await _decode(await _client.get(uri, headers: _headers));
@@ -88,7 +88,7 @@ class GoogleSheetsSync {
     if (missing.isNotEmpty) {
       final requests = missing.map((title) => {'addSheet': {'properties': {'title': title}}}).toList();
       await _decode(await _client.post(Uri.https(
-        'sheets.googleapis.com', '/v4/spreadsheets/' + id + ':batchUpdate'),
+        'sheets.googleapis.com', '/v4/spreadsheets/$id:batchUpdate'),
         headers: _headers, body: jsonEncode({'requests': requests})));
     }
     final nasabah = await values(id, 'Nasabah!A1:A1');
@@ -97,7 +97,7 @@ class GoogleSheetsSync {
 
   Future<void> _writeInitialHeaders(String id) async {
     await _decode(await _client.post(
-      Uri.https('sheets.googleapis.com', '/v4/spreadsheets/' + id + '/values:batchUpdate'),
+      Uri.https('sheets.googleapis.com', '/v4/spreadsheets/$id/values:batchUpdate'),
       headers: _headers,
       body: jsonEncode({
         'valueInputOption': 'USER_ENTERED',
@@ -111,8 +111,7 @@ class GoogleSheetsSync {
   }
 
   Future<List<List<Object?>>> values(String spreadsheetId, String range) async {
-    final uri = Uri.parse('https://sheets.googleapis.com/v4/spreadsheets/' +
-      spreadsheetId + '/values/' + Uri.encodeComponent(range) + '?valueRenderOption=UNFORMATTED_VALUE');
+    final uri = Uri.parse('https://sheets.googleapis.com/v4/spreadsheets/$spreadsheetId/values/${Uri.encodeComponent(range)}?valueRenderOption=UNFORMATTED_VALUE');
     final body = await _decode(await _client.get(uri, headers: _headers));
     final result = (body['values'] as List<dynamic>? ?? const []);
     return result.map((row) => (row as List<dynamic>).cast<Object?>()).toList();
@@ -120,17 +119,14 @@ class GoogleSheetsSync {
 
   Future<void> append(String spreadsheetId, String range, List<List<Object?>> rows) async {
     if (rows.isEmpty) return;
-    final uri = Uri.parse('https://sheets.googleapis.com/v4/spreadsheets/' +
-      spreadsheetId + '/values/' + Uri.encodeComponent(range) +
-      ':append?valueInputOption=USER_ENTERED&insertDataOption=INSERT_ROWS');
+    final uri = Uri.parse('https://sheets.googleapis.com/v4/spreadsheets/$spreadsheetId/values/${Uri.encodeComponent(range)}:append?valueInputOption=USER_ENTERED&insertDataOption=INSERT_ROWS');
     await _decode(await _client.post(uri, headers: _headers,
       body: jsonEncode({'majorDimension': 'ROWS', 'values': rows})));
   }
 
   Future<void> update(String spreadsheetId, String range, List<List<Object?>> rows) async {
     if (rows.isEmpty) return;
-    final uri = Uri.parse('https://sheets.googleapis.com/v4/spreadsheets/' +
-      spreadsheetId + '/values/' + Uri.encodeComponent(range) + '?valueInputOption=USER_ENTERED');
+    final uri = Uri.parse('https://sheets.googleapis.com/v4/spreadsheets/$spreadsheetId/values/${Uri.encodeComponent(range)}?valueInputOption=USER_ENTERED');
     await _decode(await _client.put(uri, headers: _headers,
       body: jsonEncode({'majorDimension': 'ROWS', 'values': rows})));
   }
