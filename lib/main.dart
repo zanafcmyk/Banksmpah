@@ -452,14 +452,13 @@ class _BankSampahAppState extends State<BankSampahApp> {
         enabledBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(12), borderSide: const BorderSide(color: border)))),
     home: entered ? Shell(store: widget.store, email: account, sheets: sheets, spreadsheetId: spreadsheetId,
       spreadsheetUrl: spreadsheetUrl, onSync: syncNow, onLogout: logout)
-      : Login(onLogin: login, onLocal: () => setState(() { account = 'Mode lokal'; entered = true; }),
-          googleReady: googleInitialized, googleError: googleInitializationError),
+      : Login(onLogin: login, googleReady: googleInitialized, googleError: googleInitializationError),
   );
 }
 
 class Login extends StatelessWidget {
-  const Login({super.key, required this.onLogin, required this.onLocal, required this.googleReady, this.googleError});
-  final VoidCallback onLogin, onLocal;
+  const Login({super.key, required this.onLogin, required this.googleReady, this.googleError});
+  final VoidCallback onLogin;
   final bool googleReady;
   final String? googleError;
   @override Widget build(BuildContext context) => Scaffold(body: SafeArea(child: Center(
@@ -484,13 +483,7 @@ class Login extends StatelessWidget {
                 : Center(child: Text('Login Google tidak siap: $googleError', textAlign: TextAlign.center))
               : FilledButton.icon(
               onPressed: onLogin, icon: const Icon(Icons.login), label: const Text('Masuk dengan Google'))),
-          const SizedBox(height: 8), SizedBox(width: double.infinity,
-            child: OutlinedButton(onPressed: onLocal, child: const Text('Buka aplikasi dalam mode lokal'))),
         ]))),
-        const SizedBox(height: 18),
-        const Wrap(spacing: 8, children: [Chip(avatar: Icon(Icons.cloud_done_outlined, color: teal), label: Text('Google Sheets'), backgroundColor: mint, side: BorderSide.none),
-          Chip(avatar: Icon(Icons.wifi_off, color: teal), label: Text('Offline-first'), backgroundColor: mint, side: BorderSide.none)]),
-        const SizedBox(height: 22), const Text('Akses internal pengurus • SQLite di perangkat', style: TextStyle(color: muted, fontSize: 12)),
       ]),
     )),
   )));
