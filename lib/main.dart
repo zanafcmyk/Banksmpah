@@ -796,8 +796,6 @@ class _SettingsState extends State<Settings> {
     const FieldLabel('Database Google Sheets'),
     Card(child: Column(children: [
       ListTile(leading: const Icon(Icons.account_circle_outlined, color: teal), title: const Text('Akun Google'), subtitle: Text(widget.email)),
-      ListTile(leading: const Icon(Icons.table_chart_outlined, color: teal), title: const Text('Database_Bank_Sampah'),
-        subtitle: Text(widget.spreadsheetId ?? 'Spreadsheet belum terhubung')),
       if (widget.spreadsheetUrl != null) ListTile(leading: const Icon(Icons.link, color: teal),
         title: const Text('Link Google Sheets'), subtitle: Text(widget.spreadsheetUrl!, maxLines: 1, overflow: TextOverflow.ellipsis),
         trailing: IconButton(tooltip: 'Salin link', icon: const Icon(Icons.copy), onPressed: () async {
