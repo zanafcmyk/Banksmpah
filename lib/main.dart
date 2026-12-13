@@ -465,8 +465,7 @@ class Login extends StatelessWidget {
   @override Widget build(BuildContext context) => Scaffold(body: SafeArea(child: Center(
     child: SingleChildScrollView(padding: const EdgeInsets.all(24), child: ConstrainedBox(
       constraints: const BoxConstraints(maxWidth: 440), child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-        Container(width: 72, height: 72, decoration: BoxDecoration(color: mint, borderRadius: BorderRadius.circular(22)),
-          child: const Icon(Icons.recycling_rounded, color: green, size: 40)),
+        Image.asset('assets/images/bank_sampah_logo.png', width: 104, height: 104, fit: BoxFit.contain),
         const SizedBox(height: 30),
         const Text('Bank Sampah Digital', style: TextStyle(fontSize: 30, height: 1.15, fontWeight: FontWeight.w800, color: ink)),
         const SizedBox(height: 10),
@@ -560,7 +559,7 @@ class _DashboardState extends State<Dashboard> {
       final pending = (snap.data?['pending'] as int?) ?? 0;
       return SafeArea(child: RefreshIndicator(onRefresh: () async => setState(() {}),
         child: ListView(padding: const EdgeInsets.fromLTRB(16, 8, 16, 24), children: [
-          Row(children: [const Icon(Icons.recycling, color: green), const SizedBox(width: 8),
+          Row(children: [Image.asset('assets/images/bank_sampah_logo.png', width: 32, height: 32), const SizedBox(width: 8),
             const Expanded(child: Text('Bank Sampah Digital', style: TextStyle(fontSize: 18, fontWeight: FontWeight.w800, color: ink))),
             IconButton(onPressed: syncing ? null : syncNow, icon: syncing ? const SizedBox.square(dimension: 20, child: CircularProgressIndicator(strokeWidth: 2)) : const Icon(Icons.sync, color: teal), tooltip: 'Sinkronkan sekarang')]),
           Text(widget.email, style: const TextStyle(color: muted, fontSize: 12)),
