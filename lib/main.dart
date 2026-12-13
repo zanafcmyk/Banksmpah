@@ -185,31 +185,69 @@ class Store {
   Future<void> sync(GoogleSheetsSync api, String spreadsheetId) async {
     final now = DateTime.now().toIso8601String();
 
-    // Nasabah are append-only. The ID column is read first so a retry after a
-    // dropped response does not append the same UUID twice.
-    final remoteCustomerRows = await api.values(spreadsheetId, 'Nasabah!A:A');
-    final remoteCustomerIds = remoteCustomerRows.map((r) => _cell(r, 0)).toSet();
+    // Numeric sheet IDs are row-based; hidden UUIDs remain the stable sync keys.
+    final remoteCustomerRows = await api.values(spreadsheetId, 'Nasabah!A:H');
+    final customerNumberByUuid = <String, int>{};
+    final customerRepairs = <Map<String, Object?>>[];
+    for (var i = 1; i < remoteCustomerRows.length; i++) {
+      final uuid = _cell(remoteCustomerRows[i], 7);
+      if (uuid.isEmpty) continue;
+      final rowNumber = i + 1;
+      final parsedId = int.tryParse(_cell(remoteCustomerRows[i], 0));
+      final numberId = parsedId == null || parsedId < 1 ? i : parsedId;
+      if (parsedId == null || parsedId < 1) {
+        customerRepairs.add({'range': 'Nasabah!A$rowNumber', 'values': [[numberId]]});
+      }
+      if (_cell(remoteCustomerRows[i], 4).isEmpty) {
+        customerRepairs.add({'range': 'Nasabah!E$rowNumber:G$rowNumber', 'values': [[
+          '=SUMIFS(Transaksi!I:I,Transaksi!C:C,A$rowNumber,Transaksi!B:B,"SETOR",Transaksi!J:J,"AKTIF")',
+          '=SUMIFS(Transaksi!I:I,Transaksi!C:C,A$rowNumber,Transaksi!B:B,"TARIK",Transaksi!J:J,"AKTIF")',
+          '=E$rowNumber-F$rowNumber',
+        ]]});
+      }
+      customerNumberByUuid[uuid] = numberId;
+    }
+    await api.batchUpdateValues(spreadsheetId, customerRepairs);
     final localCustomers = await db.query('nasabah', orderBy: 'created_at');
     final customerAdds = <List<Object?>>[];
     for (final c in localCustomers) {
       final id = c['id'] as String;
-      if (remoteCustomerIds.contains(id)) continue;
-      final rowNumber = remoteCustomerIds.length + customerAdds.length + 1;
-      customerAdds.add([
-        id, c['nama'], c['created_at'], c['created_at'],
-        '=SUMIFS(Transaksi!I:I,Transaksi!C:C,A$rowNumber,Transaksi!B:B,"SETOR",Transaksi!J:J,"AKTIF")',
-        '=SUMIFS(Transaksi!I:I,Transaksi!C:C,A$rowNumber,Transaksi!B:B,"TARIK",Transaksi!J:J,"AKTIF")',
-        '=E$rowNumber-F$rowNumber',
-      ]);
+      if (customerNumberByUuid.containsKey(id)) continue;
+      customerAdds.add([null, c['nama'], c['created_at'], c['created_at'], null, null, null, id]);
     }
-    await api.append(spreadsheetId, 'Nasabah!A:G', customerAdds);
+    final customerFirstRow = await api.append(spreadsheetId, 'Nasabah!A:H', customerAdds);
+    if (customerFirstRow != null) {
+      final customerRows = <List<Object?>>[];
+      for (var i = 0; i < customerAdds.length; i++) {
+        final rowNumber = customerFirstRow + i;
+        final numberId = rowNumber - 1;
+        final row = customerAdds[i];
+        final uuid = row[7] as String;
+        customerNumberByUuid[uuid] = numberId;
+        customerRows.add([
+          numberId, row[1], row[2], row[3],
+          '=SUMIFS(Transaksi!I:I,Transaksi!C:C,A$rowNumber,Transaksi!B:B,"SETOR",Transaksi!J:J,"AKTIF")',
+          '=SUMIFS(Transaksi!I:I,Transaksi!C:C,A$rowNumber,Transaksi!B:B,"TARIK",Transaksi!J:J,"AKTIF")',
+          '=E$rowNumber-F$rowNumber', uuid,
+        ]);
+      }
+      await api.update(spreadsheetId,
+        'Nasabah!A$customerFirstRow:H${customerFirstRow + customerRows.length - 1}', customerRows);
+    }
 
-    final remoteTransactionIds = await api.values(spreadsheetId, 'Transaksi!A:A');
+    final remoteTransactionRows = await api.values(spreadsheetId, 'Transaksi!A:P');
     final transactionRows = <String, int>{};
-    for (var i = 1; i < remoteTransactionIds.length; i++) {
-      final id = _cell(remoteTransactionIds[i], 0);
-      if (id.isNotEmpty) transactionRows[id] = i + 1;
+    final transactionRepairs = <Map<String, Object?>>[];
+    for (var i = 1; i < remoteTransactionRows.length; i++) {
+      final id = _cell(remoteTransactionRows[i], 14);
+      if (id.isEmpty) continue;
+      transactionRows[id] = i + 1;
+      final numberId = int.tryParse(_cell(remoteTransactionRows[i], 0));
+      if (numberId == null || numberId < 1) {
+        transactionRepairs.add({'range': 'Transaksi!A${i + 1}', 'values': [[i]]});
+      }
     }
+    await api.batchUpdateValues(spreadsheetId, transactionRepairs);
     final localPending = await db.query('transaksi', where: "sync_status='PENDING'", orderBy: 'tanggal_waktu');
     final transactionAdds = <List<Object?>>[];
     final transactionSyncIds = <String>[];
@@ -220,16 +258,27 @@ class Store {
         await api.update(spreadsheetId, 'Transaksi!J$remoteRow', [[t['status']]]);
         await api.update(spreadsheetId, 'Transaksi!N$remoteRow', [[now]]);
       } else {
+        final customerNumberId = customerNumberByUuid[t['nasabah_id'] as String];
+        if (customerNumberId == null) {
+          throw Exception('ID nasabah belum tersinkron. Coba sinkronkan ulang.');
+        }
         transactionAdds.add([
-          id, t['tipe'], t['nasabah_id'], t['nasabah_nama'], t['jumlah_kg'],
+          null, t['tipe'], customerNumberId, t['nasabah_nama'], t['jumlah_kg'],
           t['nominal_kotor'], t['persen_admin'], t['potongan_admin'],
           t['total_bersih'], t['status'], t['catatan'], t['tanggal_waktu'],
-          t['source_device'], now,
+          t['source_device'], now, id, t['nasabah_id'],
         ]);
+        transactionSyncIds.add(id);
+        continue;
       }
       transactionSyncIds.add(id);
     }
-    await api.append(spreadsheetId, 'Transaksi!A:N', transactionAdds);
+    final transactionFirstRow = await api.append(spreadsheetId, 'Transaksi!A:P', transactionAdds);
+    if (transactionFirstRow != null) {
+      await api.update(spreadsheetId,
+        'Transaksi!A$transactionFirstRow:A${transactionFirstRow + transactionAdds.length - 1}',
+        List.generate(transactionAdds.length, (i) => [transactionFirstRow + i - 1]));
+    }
     if (transactionSyncIds.isNotEmpty) {
       final batch = db.batch();
       for (final id in transactionSyncIds) {
@@ -238,8 +287,17 @@ class Store {
       await batch.commit(noResult: true);
     }
 
-    final remoteFeeRows = await api.values(spreadsheetId, 'RiwayatAdminFee!A:F');
-    final remoteFeeIds = remoteFeeRows.map((r) => _cell(r, 0)).toSet();
+    final remoteFeeRows = await api.values(spreadsheetId, 'RiwayatAdminFee!A:J');
+    final remoteFeeIds = remoteFeeRows.map((r) => _cell(r, 9)).toSet();
+    final feeRepairs = <Map<String, Object?>>[];
+    for (var i = 1; i < remoteFeeRows.length; i++) {
+      if (_cell(remoteFeeRows[i], 9).isEmpty) continue;
+      final numberId = int.tryParse(_cell(remoteFeeRows[i], 0));
+      if (numberId == null || numberId < 1) {
+        feeRepairs.add({'range': 'RiwayatAdminFee!A${i + 1}', 'values': [[i]]});
+      }
+    }
+    await api.batchUpdateValues(spreadsheetId, feeRepairs);
     final hasInitialFee = remoteFeeRows.any((r) => _cell(r, 5).startsWith('Inisialisasi default'));
     final localFees = await db.query('riwayat_admin', where: "sync_status='PENDING'", orderBy: 'diubah_pada');
     final feeAdds = <List<Object?>>[];
@@ -249,13 +307,18 @@ class Store {
       final isDuplicateInitial = _cell([f['catatan']], 0).startsWith('Inisialisasi default') && hasInitialFee;
       if (!remoteFeeIds.contains(id) && !isDuplicateInitial) {
         feeAdds.add([
-          id, f['mode_lama'], f['nilai_lama'], f['mode'], f['nilai_baru'],
-          f['catatan'], f['diubah_pada'], kIsWeb ? 'Web' : 'Android', now,
+          null, f['mode_lama'], f['nilai_lama'], f['mode'], f['nilai_baru'],
+          f['catatan'], f['diubah_pada'], kIsWeb ? 'Web' : 'Android', now, id,
         ]);
       }
       feeSyncIds.add(id);
     }
-    await api.append(spreadsheetId, 'RiwayatAdminFee!A:I', feeAdds);
+    final feeFirstRow = await api.append(spreadsheetId, 'RiwayatAdminFee!A:J', feeAdds);
+    if (feeFirstRow != null) {
+      await api.update(spreadsheetId,
+        'RiwayatAdminFee!A$feeFirstRow:A${feeFirstRow + feeAdds.length - 1}',
+        List.generate(feeAdds.length, (i) => [feeFirstRow + i - 1]));
+    }
     if (feeSyncIds.isNotEmpty) {
       final batch = db.batch();
       for (final id in feeSyncIds) {
@@ -266,22 +329,22 @@ class Store {
 
     // Pull only rows added since this device's last successful import.
     final customerCursor = await _cursor('Nasabah');
-    final customerDelta = await api.values(spreadsheetId, 'Nasabah!A${customerCursor + 1}:G');
+    final customerDelta = await api.values(spreadsheetId, 'Nasabah!A${customerCursor + 1}:H');
     for (final row in customerDelta) {
-      if (_cell(row, 0).isEmpty || _cell(row, 1).isEmpty) continue;
+      if (_cell(row, 7).isEmpty || _cell(row, 1).isEmpty) continue;
       await db.insert('nasabah', {
-        'id': _cell(row, 0), 'nama': _cell(row, 1), 'created_at': _cell(row, 2, now),
+        'id': _cell(row, 7), 'nama': _cell(row, 1), 'created_at': _cell(row, 2, now),
       }, conflictAlgorithm: ConflictAlgorithm.ignore);
     }
     if (customerDelta.isNotEmpty) await _setCursor('Nasabah', customerCursor + customerDelta.length);
 
     final transactionCursor = await _cursor('Transaksi');
     final transactionDelta = await api.values(spreadsheetId,
-        'Transaksi!A${transactionCursor + 1}:N');
+        'Transaksi!A${transactionCursor + 1}:P');
     for (final row in transactionDelta) {
-      if (_cell(row, 0).isEmpty || _cell(row, 1).isEmpty) continue;
+      if (_cell(row, 14).isEmpty || _cell(row, 1).isEmpty) continue;
       await db.insert('transaksi', {
-        'id': _cell(row, 0), 'tipe': _cell(row, 1), 'nasabah_id': _cell(row, 2),
+        'id': _cell(row, 14), 'tipe': _cell(row, 1), 'nasabah_id': _cell(row, 15),
         'nasabah_nama': _cell(row, 3), 'jumlah_kg': _decimal(row, 4),
         'nominal_kotor': _integer(row, 5), 'persen_admin': _decimal(row, 6),
         'potongan_admin': _integer(row, 7), 'total_bersih': _integer(row, 8),
@@ -295,7 +358,7 @@ class Store {
 
     // Status is the only mutable transaction field. Read its slim columns so
     // a cancellation from another phone is reflected on this one.
-    final remoteIds = await api.values(spreadsheetId, 'Transaksi!A:A');
+    final remoteIds = await api.values(spreadsheetId, 'Transaksi!O:O');
     final remoteStatuses = await api.values(spreadsheetId, 'Transaksi!J:J');
     for (var i = 1; i < remoteIds.length && i < remoteStatuses.length; i++) {
       final id = _cell(remoteIds[i], 0);
@@ -309,11 +372,11 @@ class Store {
 
     final feeCursor = await _cursor('RiwayatAdminFee');
     final feeDelta = await api.values(spreadsheetId,
-        'RiwayatAdminFee!A${feeCursor + 1}:I');
+        'RiwayatAdminFee!A${feeCursor + 1}:J');
     for (final row in feeDelta) {
-      if (_cell(row, 0).isEmpty) continue;
+      if (_cell(row, 9).isEmpty) continue;
       await db.insert('riwayat_admin', {
-        'id': _cell(row, 0), 'mode_lama': _cell(row, 1, 'PERSEN'),
+        'id': _cell(row, 9), 'mode_lama': _cell(row, 1, 'PERSEN'),
         'nilai_lama': _decimal(row, 2), 'mode': _cell(row, 3, 'PERSEN'),
         'nilai_baru': _decimal(row, 4), 'catatan': _cell(row, 5),
         'diubah_pada': _cell(row, 6, now), 'sync_status': 'SYNCED',

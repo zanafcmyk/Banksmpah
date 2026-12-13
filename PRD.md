@@ -118,22 +118,23 @@ Spreadsheet bernama **`Database_Bank_Sampah`** memiliki 3 tab utama. Seluruh tra
 ### Tab 1: `Nasabah`
 | Kolom | Nama Field | Tipe / Keterangan |
 | :--- | :--- | :--- |
-| A | `id` | String (UUID v4) |
+| A | `id` | Number (ID berurutan untuk dibaca pengurus) |
 | B | `nama` | String (Nama nasabah) |
 | C | `created_at` | ISO-8601 Timestamp |
 | D | `updated_at` | ISO-8601 Timestamp |
 | E | `total_setor` | Formula Sheet: `=SUMIFS(Transaksi!I:I, Transaksi!C:C, A2, Transaksi!B:B, "SETOR", Transaksi!J:J, "AKTIF")` |
 | F | `total_tarik` | Formula Sheet: `=SUMIFS(Transaksi!I:I, Transaksi!C:C, A2, Transaksi!B:B, "TARIK", Transaksi!J:J, "AKTIF")` |
 | G | `saldo_saat_ini` | Formula Sheet: `=E2-F2` |
+| H | `_sync_id` | UUID v4 internal, kolom disembunyikan; kunci deduplikasi dan relasi lokal |
 
 > *Catatan:* Di aplikasi Flutter, saldo tetap dihitung dari tabel transaksi lokal (SQLite) agar akurat dalam kondisi offline, sedangkan kolom E–G di Sheet memudahkan pengurus melihat rekap saldo langsung saat membuka Google Sheets dari komputer.
 
 ### Tab 2: `Transaksi` (Append-Only Ledger)
 | Kolom | Nama Field | Tipe / Keterangan |
 | :--- | :--- | :--- |
-| A | `id` | String (UUID v4 — kunci deduplikasi) |
+| A | `id` | Number (ID berurutan untuk dibaca pengurus) |
 | B | `tipe` | Enum: `SETOR` \| `TARIK` |
-| C | `nasabah_id` | String (UUID referensi ke `Nasabah.id`) |
+| C | `nasabah_id` | Number (referensi ke `Nasabah.id`) |
 | D | `nasabah_nama` | String (Snapshot nama saat transaksi agar mudah dibaca di Sheet) |
 | E | `jumlah_kg` | Number (Jumlah sampah dalam kg yang ditulis langsung; kosong/`0` untuk `TARIK`) |
 | F | `nominal_kotor` | Number (Harga/nominal sebelum potongan admin; untuk `TARIK` sama dengan `total_bersih`) |
@@ -145,23 +146,28 @@ Spreadsheet bernama **`Database_Bank_Sampah`** memiliki 3 tab utama. Seluruh tra
 | L | `tanggal_waktu` | ISO-8601 Timestamp (Waktu input aktual di HP) |
 | M | `source_device` | String (Info perangkat penginput) |
 | N | `synced_at` | ISO-8601 Timestamp (Waktu berhasil masuk Sheet) |
+| O | `_sync_id` | UUID v4 internal untuk transaksi, kolom disembunyikan |
+| P | `_nasabah_sync_id` | UUID v4 internal untuk nasabah, kolom disembunyikan |
 
 ### Tab 3: `RiwayatAdminFee` (Append-Only Audit Log, Permanen)
 | Kolom | Nama Field | Tipe / Keterangan |
 | :--- | :--- | :--- |
-| A | `id` | String (UUID v4 — kunci deduplikasi) |
+| A | `id` | Number (ID berurutan untuk dibaca pengurus) |
 | B | `persen_lama` | Number (`0` atau kosong untuk baris inisialisasi default awal) |
 | C | `persen_baru` | Number (Default awal `2`) |
 | D | `catatan` | String (Mis. `"Inisialisasi default 2%"` atau alasan perubahan) |
 | E | `diubah_pada` | ISO-8601 Timestamp (Waktu perubahan dilakukan) |
 | F | `source_device` | String (Info perangkat yang melakukan perubahan) |
 | G | `synced_at` | ISO-8601 Timestamp (Waktu berhasil masuk Sheet) |
+| J | `_sync_id` | UUID v4 internal, kolom disembunyikan; kunci deduplikasi |
+
+> ID numerik ditetapkan dari urutan baris saat data pertama kali masuk ke Spreadsheet. UUID tetap disimpan di kolom teknis tersembunyi agar sinkronisasi offline dan deduplikasi lintas perangkat tetap aman. Aplikasi lokal tetap menggunakan UUID sebagai primary key.
 
 ---
 
 ## 5. Kapasitas & Skalabilitas Jangka Panjang (Puluhan Tahun)
 - **Batas Resmi Google Sheets:** Maksimal **20 juta sel** per file Spreadsheet (gabungan semua tab).
-- **Estimasi Kapasitas untuk Skema 14 Kolom (`Transaksi`):** Sekitar **1,4 juta baris transaksi** dalam 1 file.
+- **Estimasi Kapasitas untuk Skema 16 Kolom (`Transaksi`):** Sekitar **1,25 juta baris transaksi** dalam 1 file.
   - Jika Bank Sampah mencatat **50 transaksi per hari** setiap hari ($\approx 18.250$ transaksi/tahun), dalam **30 tahun** baru terpakai sekitar **547.500 baris** (~38% kapasitas).
 - **Antisipasi Kinerja (Agar Tetap Cepat Setelah Bertahun-tahun):**
   1. **Incremental Sync:** Aplikasi melacak posisi baris terakhir yang sudah disinkronkan agar tidak memuat ulang puluhan ribu baris lama setiap saat.
