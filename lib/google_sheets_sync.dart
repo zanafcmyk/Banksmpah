@@ -114,7 +114,7 @@ class GoogleSheetsSync {
       }
       await batchUpdateValues(id, missingHeaders);
       await _migrateNumericIds(id);
-      await _hideTechnicalIdColumns(id);
+      await _formatAndHideTechnicalColumns(id);
     }
   }
 
@@ -131,7 +131,7 @@ class GoogleSheetsSync {
         ],
       }),
     ));
-    await _hideTechnicalIdColumns(id);
+    await _formatAndHideTechnicalColumns(id);
   }
 
   Future<void> _migrateNumericIds(String id) async {
@@ -255,10 +255,12 @@ class GoogleSheetsSync {
       }
     }
 
-    if (updates.isNotEmpty) await batchUpdateValues(id, updates);
+    if (updates.isNotEmpty) {
+      await batchUpdateValues(id, updates, valueInputOption: 'USER_ENTERED');
+    }
   }
 
-  Future<void> _hideTechnicalIdColumns(String id) async {
+  Future<void> _formatAndHideTechnicalColumns(String id) async {
     final body = await _decode(await _client.get(Uri.https(
       'sheets.googleapis.com', '/v4/spreadsheets/$id',
       {'fields': 'sheets.properties(sheetId,title)'},
@@ -280,6 +282,25 @@ class GoogleSheetsSync {
         'properties': {'hiddenByUser': true}, 'fields': 'hiddenByUser',
       }});
     }
+    void formatColumn(String title, int start, int end, String type, String pattern) {
+      final sheetId = sheetIds[title];
+      if (sheetId == null) return;
+      requests.add({'repeatCell': {
+        'range': {'sheetId': sheetId, 'startRowIndex': 1,
+          'startColumnIndex': start, 'endColumnIndex': end},
+        'cell': {'userEnteredFormat': {'numberFormat': {'type': type, 'pattern': pattern}}},
+        'fields': 'userEnteredFormat.numberFormat',
+      }});
+    }
+    formatColumn('Nasabah', 0, 1, 'NUMBER', '0');
+    formatColumn('Nasabah', 2, 4, 'DATE_TIME', 'yyyy-mm-dd hh:mm:ss');
+    formatColumn('Transaksi', 0, 1, 'NUMBER', '0');
+    formatColumn('Transaksi', 2, 3, 'NUMBER', '0');
+    formatColumn('Transaksi', 11, 12, 'DATE_TIME', 'yyyy-mm-dd hh:mm:ss');
+    formatColumn('Transaksi', 13, 14, 'DATE_TIME', 'yyyy-mm-dd hh:mm:ss');
+    formatColumn('RiwayatAdminFee', 0, 1, 'NUMBER', '0');
+    formatColumn('RiwayatAdminFee', 6, 7, 'DATE_TIME', 'yyyy-mm-dd hh:mm:ss');
+    formatColumn('RiwayatAdminFee', 8, 9, 'DATE_TIME', 'yyyy-mm-dd hh:mm:ss');
     if (requests.isNotEmpty) {
       await _decode(await _client.post(Uri.https(
         'sheets.googleapis.com', '/v4/spreadsheets/$id:batchUpdate'),
@@ -296,7 +317,7 @@ class GoogleSheetsSync {
 
   Future<int?> append(String spreadsheetId, String range, List<List<Object?>> rows) async {
     if (rows.isEmpty) return null;
-    final uri = Uri.parse('https://sheets.googleapis.com/v4/spreadsheets/$spreadsheetId/values/${Uri.encodeComponent(range)}:append?valueInputOption=USER_ENTERED&insertDataOption=INSERT_ROWS');
+    final uri = Uri.parse('https://sheets.googleapis.com/v4/spreadsheets/$spreadsheetId/values/${Uri.encodeComponent(range)}:append?valueInputOption=RAW&insertDataOption=INSERT_ROWS');
     final body = await _decode(await _client.post(uri, headers: _headers,
       body: jsonEncode({'majorDimension': 'ROWS', 'values': rows})));
     final updatedRange = ((body['updates'] as Map<String, dynamic>?)?['updatedRange'] as String?) ?? '';
@@ -305,18 +326,22 @@ class GoogleSheetsSync {
     return int.parse(firstRow);
   }
 
-  Future<void> batchUpdateValues(String spreadsheetId, List<Map<String, Object?>> data) async {
+  Future<void> batchUpdateValues(String spreadsheetId, List<Map<String, Object?>> data,
+      {String valueInputOption = 'RAW'}) async {
     if (data.isEmpty) return;
     await _decode(await _client.post(
       Uri.https('sheets.googleapis.com', '/v4/spreadsheets/$spreadsheetId/values:batchUpdate'),
       headers: _headers,
-      body: jsonEncode({'valueInputOption': 'USER_ENTERED', 'data': data}),
+      body: jsonEncode({'valueInputOption': valueInputOption, 'data': data}),
     ));
   }
 
-  Future<void> update(String spreadsheetId, String range, List<List<Object?>> rows) async {
+  Future<void> update(String spreadsheetId, String range, List<List<Object?>> rows,
+      {String valueInputOption = 'RAW'}) async {
     if (rows.isEmpty) return;
-    final uri = Uri.parse('https://sheets.googleapis.com/v4/spreadsheets/$spreadsheetId/values/${Uri.encodeComponent(range)}?valueInputOption=USER_ENTERED');
+    final uri = Uri.parse(
+      'https://sheets.googleapis.com/v4/spreadsheets/$spreadsheetId/values/${Uri.encodeComponent(range)}',
+    ).replace(queryParameters: {'valueInputOption': valueInputOption});
     await _decode(await _client.put(uri, headers: _headers,
       body: jsonEncode({'majorDimension': 'ROWS', 'values': rows})));
   }

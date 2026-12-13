@@ -207,7 +207,7 @@ class Store {
       }
       customerNumberByUuid[uuid] = numberId;
     }
-    await api.batchUpdateValues(spreadsheetId, customerRepairs);
+    await api.batchUpdateValues(spreadsheetId, customerRepairs, valueInputOption: 'USER_ENTERED');
     final localCustomers = await db.query('nasabah', orderBy: 'created_at');
     final customerAdds = <List<Object?>>[];
     for (final c in localCustomers) {
@@ -232,7 +232,8 @@ class Store {
         ]);
       }
       await api.update(spreadsheetId,
-        'Nasabah!A$customerFirstRow:H${customerFirstRow + customerRows.length - 1}', customerRows);
+        'Nasabah!A$customerFirstRow:H${customerFirstRow + customerRows.length - 1}', customerRows,
+        valueInputOption: 'USER_ENTERED');
     }
 
     final remoteTransactionRows = await api.values(spreadsheetId, 'Transaksi!A:P');
