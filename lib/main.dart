@@ -463,19 +463,23 @@ class Login extends StatelessWidget {
   final String? googleError;
   @override Widget build(BuildContext context) => Scaffold(body: SafeArea(child: Center(
     child: SingleChildScrollView(padding: const EdgeInsets.all(24), child: ConstrainedBox(
-      constraints: const BoxConstraints(maxWidth: 440), child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-        Image.asset('assets/images/bank_sampah_logo.png', width: 104, height: 104, fit: BoxFit.contain),
+      constraints: const BoxConstraints(maxWidth: 440), child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        Center(child: Image.asset('assets/images/bank_sampah_logo.png', width: 104, height: 104, fit: BoxFit.contain)),
         const SizedBox(height: 30),
-        const Text('Bank Sampah Digital', style: TextStyle(fontSize: 30, height: 1.15, fontWeight: FontWeight.w800, color: ink)),
+        const Text('Bank Sampah Digital', textAlign: TextAlign.center,
+          style: TextStyle(fontSize: 30, height: 1.15, fontWeight: FontWeight.w800, color: ink)),
         const SizedBox(height: 10),
          Text(kIsWeb
            ? 'Masuk dengan Google, lalu hubungkan spreadsheet dari menu Pengaturan.'
            : 'Database tersimpan otomatis di Google Sheets Anda',
+           textAlign: TextAlign.center,
            style: const TextStyle(fontSize: 16, height: 1.5, color: muted)),
         const SizedBox(height: 28),
-        Card(child: Padding(padding: const EdgeInsets.all(20), child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-          const Text('Masuk Akun Pengurus', style: TextStyle(fontSize: 20, fontWeight: FontWeight.w700, color: ink)),
-          const SizedBox(height: 8), const Text('Gunakan satu akun Google bersama agar pencatatan petugas tersinkron.', style: TextStyle(color: muted, height: 1.4)),
+        Card(child: Padding(padding: const EdgeInsets.all(20), child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+          const Text('Masuk Akun Pengurus', textAlign: TextAlign.center,
+            style: TextStyle(fontSize: 20, fontWeight: FontWeight.w700, color: ink)),
+          const SizedBox(height: 8), const Text('Gunakan satu akun Google bersama agar pencatatan petugas tersinkron.',
+            textAlign: TextAlign.center, style: TextStyle(color: muted, height: 1.4)),
           const SizedBox(height: 20), SizedBox(width: double.infinity, height: 54,
             child: kIsWeb
               ? googleReady ? buildGoogleSignInWebButton()
