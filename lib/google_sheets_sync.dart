@@ -17,7 +17,7 @@ class GoogleSheetsSync {
   final http.Client _client;
 
   static const databaseName = 'Database Bank Sampah';
-  static const feeSheet = 'RiwayatAdminFee';
+  static const feeSheet = 'Riwayat Biaya Admin';
   static const appProperty = 'banksampah_db';
   static const _driveMime = 'application/vnd.google-apps.spreadsheet';
   static const customerHeaders = ['ID', 'Nama Nasabah', 'Dibuat Pada', 'Diperbarui Pada',
@@ -105,6 +105,19 @@ class GoogleSheetsSync {
     final body = await _decode(await _client.get(uri, headers: _headers));
     final sheets = (body['sheets'] as List<dynamic>? ?? []);
     final names = sheets.map((s) => (s as Map<String, dynamic>)['properties']['title'] as String).toSet();
+    final legacyFeeTab = sheets.cast<Map<String, dynamic>>().where(
+      (s) => s['properties']['title'] == 'RiwayatAdminFee').toList();
+    if (legacyFeeTab.isNotEmpty && !names.contains(feeSheet)) {
+      await _decode(await _client.post(Uri.https(
+        'sheets.googleapis.com', '/v4/spreadsheets/$id:batchUpdate'),
+        headers: _headers,
+        body: jsonEncode({'requests': [{'updateSheetProperties': {
+          'properties': {'sheetId': legacyFeeTab.first['properties']['sheetId'], 'title': feeSheet},
+          'fields': 'title',
+        }}]})));
+      names.remove('RiwayatAdminFee');
+      names.add(feeSheet);
+    }
     final missing = ['Nasabah', 'Transaksi', feeSheet].where((name) => !names.contains(name)).toList();
     if (missing.isNotEmpty) {
       final requests = missing.map((title) => {'addSheet': {'properties': {'title': title}}}).toList();
