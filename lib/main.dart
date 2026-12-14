@@ -187,7 +187,7 @@ class Store {
 
     // Numeric sheet IDs are row-based; hidden UUIDs remain the stable sync keys.
     final remoteCustomerRows = await api.values(spreadsheetId, 'Nasabah!A:H');
-    final customerNumberByUuid = <String, int>{};
+    final customerNumberByUuid = <String, String>{};
     final customerRepairs = <Map<String, Object?>>[];
     for (var i = 1; i < remoteCustomerRows.length; i++) {
       final uuid = _cell(remoteCustomerRows[i], 7);
@@ -195,8 +195,9 @@ class Store {
       final rowNumber = i + 1;
       final parsedId = int.tryParse(_cell(remoteCustomerRows[i], 0));
       final numberId = parsedId == null || parsedId < 1 ? i : parsedId;
-      if (parsedId == null || parsedId < 1) {
-        customerRepairs.add({'range': 'Nasabah!A$rowNumber', 'values': [[numberId]]});
+      final formattedNumberId = GoogleSheetsSync.formatId(numberId);
+      if (parsedId == null || parsedId < 1 || _cell(remoteCustomerRows[i], 0) != formattedNumberId) {
+        customerRepairs.add({'range': 'Nasabah!A$rowNumber', 'values': [[formattedNumberId]]});
       }
       if (_cell(remoteCustomerRows[i], 4).isEmpty) {
         customerRepairs.add({'range': 'Nasabah!E$rowNumber:G$rowNumber', 'values': [[
@@ -205,7 +206,7 @@ class Store {
           '=E$rowNumber-F$rowNumber',
         ]]});
       }
-      customerNumberByUuid[uuid] = numberId;
+      customerNumberByUuid[uuid] = formattedNumberId;
     }
     await api.batchUpdateValues(spreadsheetId, customerRepairs, valueInputOption: 'USER_ENTERED');
     final localCustomers = await db.query('nasabah', orderBy: 'created_at');
@@ -220,7 +221,7 @@ class Store {
       final customerRows = <List<Object?>>[];
       for (var i = 0; i < customerAdds.length; i++) {
         final rowNumber = customerFirstRow + i;
-        final numberId = rowNumber - 1;
+        final numberId = GoogleSheetsSync.formatId(rowNumber - 1);
         final row = customerAdds[i];
         final uuid = row[7] as String;
         customerNumberByUuid[uuid] = numberId;
@@ -245,7 +246,9 @@ class Store {
       transactionRows[id] = i + 1;
       final numberId = int.tryParse(_cell(remoteTransactionRows[i], 0));
       if (numberId == null || numberId < 1) {
-        transactionRepairs.add({'range': 'Transaksi!A${i + 1}', 'values': [[i]]});
+        transactionRepairs.add({'range': 'Transaksi!A${i + 1}', 'values': [[GoogleSheetsSync.formatId(i)]]});
+      } else if (_cell(remoteTransactionRows[i], 0) != GoogleSheetsSync.formatId(numberId)) {
+        transactionRepairs.add({'range': 'Transaksi!A${i + 1}', 'values': [[GoogleSheetsSync.formatId(numberId)]]});
       }
     }
     await api.batchUpdateValues(spreadsheetId, transactionRepairs);
@@ -278,7 +281,7 @@ class Store {
     if (transactionFirstRow != null) {
       await api.update(spreadsheetId,
         'Transaksi!A$transactionFirstRow:A${transactionFirstRow + transactionAdds.length - 1}',
-        List.generate(transactionAdds.length, (i) => [transactionFirstRow + i - 1]));
+        List.generate(transactionAdds.length, (i) => [GoogleSheetsSync.formatId(transactionFirstRow + i - 1)]));
     }
     if (transactionSyncIds.isNotEmpty) {
       final batch = db.batch();
@@ -288,14 +291,16 @@ class Store {
       await batch.commit(noResult: true);
     }
 
-    final remoteFeeRows = await api.values(spreadsheetId, 'RiwayatAdminFee!A:J');
+    final remoteFeeRows = await api.values(spreadsheetId, "'${GoogleSheetsSync.feeSheet}'!A:J");
     final remoteFeeIds = remoteFeeRows.map((r) => _cell(r, 9)).toSet();
     final feeRepairs = <Map<String, Object?>>[];
     for (var i = 1; i < remoteFeeRows.length; i++) {
       if (_cell(remoteFeeRows[i], 9).isEmpty) continue;
       final numberId = int.tryParse(_cell(remoteFeeRows[i], 0));
       if (numberId == null || numberId < 1) {
-        feeRepairs.add({'range': 'RiwayatAdminFee!A${i + 1}', 'values': [[i]]});
+        feeRepairs.add({'range': "'${GoogleSheetsSync.feeSheet}'!A${i + 1}", 'values': [[GoogleSheetsSync.formatId(i)]]});
+      } else if (_cell(remoteFeeRows[i], 0) != GoogleSheetsSync.formatId(numberId)) {
+        feeRepairs.add({'range': "'${GoogleSheetsSync.feeSheet}'!A${i + 1}", 'values': [[GoogleSheetsSync.formatId(numberId)]]});
       }
     }
     await api.batchUpdateValues(spreadsheetId, feeRepairs);
@@ -314,11 +319,11 @@ class Store {
       }
       feeSyncIds.add(id);
     }
-    final feeFirstRow = await api.append(spreadsheetId, 'RiwayatAdminFee!A:J', feeAdds);
+    final feeFirstRow = await api.append(spreadsheetId, "'${GoogleSheetsSync.feeSheet}'!A:J", feeAdds);
     if (feeFirstRow != null) {
       await api.update(spreadsheetId,
-        'RiwayatAdminFee!A$feeFirstRow:A${feeFirstRow + feeAdds.length - 1}',
-        List.generate(feeAdds.length, (i) => [feeFirstRow + i - 1]));
+        "'${GoogleSheetsSync.feeSheet}'!A$feeFirstRow:A${feeFirstRow + feeAdds.length - 1}",
+        List.generate(feeAdds.length, (i) => [GoogleSheetsSync.formatId(feeFirstRow + i - 1)]));
     }
     if (feeSyncIds.isNotEmpty) {
       final batch = db.batch();
@@ -373,7 +378,7 @@ class Store {
 
     final feeCursor = await _cursor('RiwayatAdminFee');
     final feeDelta = await api.values(spreadsheetId,
-        'RiwayatAdminFee!A${feeCursor + 1}:J');
+        "'${GoogleSheetsSync.feeSheet}'!A${feeCursor + 1}:J");
     for (final row in feeDelta) {
       if (_cell(row, 9).isEmpty) continue;
       await db.insert('riwayat_admin', {

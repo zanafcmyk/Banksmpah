@@ -16,9 +16,21 @@ class GoogleSheetsSync {
   final String accessToken;
   final http.Client _client;
 
-  static const databaseName = 'Database_Bank_Sampah';
+  static const databaseName = 'Database Bank Sampah';
+  static const feeSheet = 'RiwayatAdminFee';
   static const appProperty = 'banksampah_db';
   static const _driveMime = 'application/vnd.google-apps.spreadsheet';
+  static const customerHeaders = ['ID', 'Nama Nasabah', 'Dibuat Pada', 'Diperbarui Pada',
+    'Total Setoran', 'Total Penarikan', 'Saldo Saat Ini', '_sync_id'];
+  static const transactionHeaders = ['ID', 'Jenis Transaksi', 'ID Nasabah', 'Nama Nasabah',
+    'Berat (kg)', 'Nominal Kotor', 'Persentase Admin', 'Potongan Admin', 'Total Bersih',
+    'Status', 'Catatan', 'Tanggal dan Waktu', 'Perangkat Sumber', 'Disinkronkan Pada',
+    '_sync_id', '_nasabah_sync_id'];
+  static const feeHeaders = ['ID', 'Mode Sebelumnya', 'Nilai Sebelumnya', 'Mode Baru',
+    'Nilai Baru', 'Catatan', 'Diubah Pada', 'Perangkat Sumber', 'Disinkronkan Pada',
+    '_sync_id'];
+  static String formatId(Object? id) =>
+      (int.tryParse(id?.toString() ?? '') ?? 0).toString().padLeft(3, '0');
 
   Map<String, String> get _headers => {
     'Authorization': 'Bearer $accessToken',
@@ -51,6 +63,12 @@ class GoogleSheetsSync {
     for (final item in files) {
       if (item is Map<String, dynamic> && item['mimeType'] == _driveMime) {
         final id = item['id'] as String;
+        if (item['name'] != databaseName) {
+          await _decode(await _client.patch(
+            Uri.https('www.googleapis.com', '/drive/v3/files/$id', {'fields': 'id,name'}),
+            headers: _headers, body: jsonEncode({'name': databaseName}),
+          ));
+        }
         await _ensureTabs(id);
         return SpreadsheetInfo(id: id,
           url: (item['webViewLink'] as String?) ?? 'https://docs.google.com/spreadsheets/d/$id');
@@ -65,7 +83,7 @@ class GoogleSheetsSync {
         'sheets': [
           {'properties': {'title': 'Nasabah'}},
           {'properties': {'title': 'Transaksi'}},
-          {'properties': {'title': 'RiwayatAdminFee'}},
+          {'properties': {'title': feeSheet}},
         ],
       }),
     ));
@@ -87,7 +105,7 @@ class GoogleSheetsSync {
     final body = await _decode(await _client.get(uri, headers: _headers));
     final sheets = (body['sheets'] as List<dynamic>? ?? []);
     final names = sheets.map((s) => (s as Map<String, dynamic>)['properties']['title'] as String).toSet();
-    final missing = ['Nasabah', 'Transaksi', 'RiwayatAdminFee'].where((name) => !names.contains(name)).toList();
+    final missing = ['Nasabah', 'Transaksi', feeSheet].where((name) => !names.contains(name)).toList();
     if (missing.isNotEmpty) {
       final requests = missing.map((title) => {'addSheet': {'properties': {'title': title}}}).toList();
       await _decode(await _client.post(Uri.https(
@@ -102,18 +120,18 @@ class GoogleSheetsSync {
       final transactionHeader = await values(id, 'Transaksi!A1:A1');
       if (transactionHeader.isEmpty) {
         missingHeaders.add({'range': 'Transaksi!A1:P1', 'values': [[
-          'id','tipe','nasabah_id','nasabah_nama','jumlah_kg','nominal_kotor','persen_admin','potongan_admin',
-          'total_bersih','status','catatan','tanggal_waktu','source_device','synced_at','_sync_id','_nasabah_sync_id',
+          ...transactionHeaders,
         ]]});
       }
-      final feeHeader = await values(id, 'RiwayatAdminFee!A1:A1');
+      final feeHeader = await values(id, "'$feeSheet'!A1:A1");
       if (feeHeader.isEmpty) {
-        missingHeaders.add({'range': 'RiwayatAdminFee!A1:J1', 'values': [[
-          'id','mode_lama','nilai_lama','mode_baru','nilai_baru','catatan','diubah_pada','source_device','synced_at','_sync_id',
+        missingHeaders.add({'range': "'$feeSheet'!A1:J1", 'values': [[
+          ...feeHeaders,
         ]]});
       }
       await batchUpdateValues(id, missingHeaders);
       await _migrateNumericIds(id);
+      await _writeLocalizedHeaders(id);
       await _formatAndHideTechnicalColumns(id);
     }
   }
@@ -125,46 +143,43 @@ class GoogleSheetsSync {
       body: jsonEncode({
         'valueInputOption': 'USER_ENTERED',
         'data': [
-          {'range': 'Nasabah!A1:H1', 'values': [['id','nama','created_at','updated_at','total_setor','total_tarik','saldo_saat_ini','_sync_id']]},
-          {'range': 'Transaksi!A1:P1', 'values': [['id','tipe','nasabah_id','nasabah_nama','jumlah_kg','nominal_kotor','persen_admin','potongan_admin','total_bersih','status','catatan','tanggal_waktu','source_device','synced_at','_sync_id','_nasabah_sync_id']]},
-          {'range': 'RiwayatAdminFee!A1:J1', 'values': [['id','mode_lama','nilai_lama','mode_baru','nilai_baru','catatan','diubah_pada','source_device','synced_at','_sync_id']]},
+          {'range': 'Nasabah!A1:H1', 'values': [customerHeaders]},
+          {'range': 'Transaksi!A1:P1', 'values': [transactionHeaders]},
+          {'range': "'$feeSheet'!A1:J1", 'values': [feeHeaders]},
         ],
       }),
     ));
     await _formatAndHideTechnicalColumns(id);
   }
 
-  Future<void> _migrateNumericIds(String id) async {
-    final headers = await Future.wait([
-      values(id, 'Nasabah!H1:H1'),
-      values(id, 'Transaksi!O1:P1'),
-      values(id, 'RiwayatAdminFee!J1:J1'),
-    ]);
-    if (_cell(headers[0].isEmpty ? <Object?>[] : headers[0].first, 0) == '_sync_id' &&
-        _cell(headers[1].isEmpty ? <Object?>[] : headers[1].first, 0) == '_sync_id' &&
-        _cell(headers[1].isEmpty ? <Object?>[] : headers[1].first, 1) == '_nasabah_sync_id' &&
-        _cell(headers[2].isEmpty ? <Object?>[] : headers[2].first, 0) == '_sync_id') {
-      return;
-    }
+  Future<void> _writeLocalizedHeaders(String id) => batchUpdateValues(id, [
+    {'range': 'Nasabah!A1:H1', 'values': [customerHeaders]},
+    {'range': 'Transaksi!A1:P1', 'values': [transactionHeaders]},
+    {'range': "'$feeSheet'!A1:J1", 'values': [feeHeaders]},
+  ]);
 
+  Future<void> _migrateNumericIds(String id) async {
     final updates = <Map<String, Object?>>[];
+    final formulaUpdates = <Map<String, Object?>>[];
     final customerRows = await values(id, 'Nasabah!A1:H');
-    final customersHaveSyncIds = customerRows.isNotEmpty && _cell(customerRows.first, 7) == '_sync_id';
-    final customerIdBySyncId = <String, int>{};
+    final customersHaveSyncIds = customerRows.isNotEmpty &&
+      {'_sync_id', 'ID Sinkronisasi'}.contains(_cell(customerRows.first, 7));
+    final customerIdBySyncId = <String, String>{};
 
     if (customersHaveSyncIds) {
       for (var i = 1; i < customerRows.length; i++) {
         final syncId = _cell(customerRows[i], 7);
         if (syncId.isEmpty) continue;
         var numberId = int.tryParse(_cell(customerRows[i], 0));
-        if (numberId == null || numberId < 1) {
-          numberId = i;
-          updates.add({'range': 'Nasabah!A${i + 1}', 'values': [[numberId]]});
+        final paddedId = formatId(numberId ?? i);
+        if (numberId == null || numberId < 1 || _cell(customerRows[i], 0) != paddedId) {
+          numberId = numberId == null || numberId < 1 ? i : numberId;
+          updates.add({'range': 'Nasabah!A${i + 1}', 'values': [[formatId(numberId)]]});
         }
-        customerIdBySyncId[syncId] = numberId;
+        customerIdBySyncId[syncId] = formatId(numberId);
         if (_cell(customerRows[i], 4).isEmpty) {
           final rowNumber = i + 1;
-          updates.add({'range': 'Nasabah!E$rowNumber:G$rowNumber', 'values': [[
+          formulaUpdates.add({'range': 'Nasabah!E$rowNumber:G$rowNumber', 'values': [[
             '=SUMIFS(Transaksi!I:I,Transaksi!C:C,A$rowNumber,Transaksi!B:B,"SETOR",Transaksi!J:J,"AKTIF")',
             '=SUMIFS(Transaksi!I:I,Transaksi!C:C,A$rowNumber,Transaksi!B:B,"TARIK",Transaksi!J:J,"AKTIF")',
             '=E$rowNumber-F$rowNumber',
@@ -172,14 +187,14 @@ class GoogleSheetsSync {
         }
       }
     } else if (customerRows.isNotEmpty) {
-      final syncIds = <List<Object?>>[['_sync_id']];
+      final syncIds = <List<Object?>>[['ID Sinkronisasi']];
       final numberIds = <List<Object?>>[];
       for (var i = 1; i < customerRows.length; i++) {
         final oldId = _cell(customerRows[i], 0);
         syncIds.add([oldId]);
         final hasData = customerRows[i].any((cell) => cell != null && cell.toString().isNotEmpty);
-        numberIds.add([hasData ? i : null]);
-        if (oldId.isNotEmpty) customerIdBySyncId[oldId] = i;
+        numberIds.add([hasData ? formatId(i) : null]);
+        if (oldId.isNotEmpty) customerIdBySyncId[oldId] = formatId(i);
       }
       updates.add({'range': 'Nasabah!H1:H${customerRows.length}', 'values': syncIds});
       if (numberIds.isNotEmpty) {
@@ -189,10 +204,10 @@ class GoogleSheetsSync {
 
     final transactionRows = await values(id, 'Transaksi!A1:P');
     final transactionsHaveSyncIds = transactionRows.isNotEmpty &&
-      _cell(transactionRows.first, 14) == '_sync_id' &&
-      _cell(transactionRows.first, 15) == '_nasabah_sync_id';
+      {'_sync_id', 'ID Sinkronisasi'}.contains(_cell(transactionRows.first, 14)) &&
+      {'_nasabah_sync_id', 'ID Sinkronisasi Nasabah'}.contains(_cell(transactionRows.first, 15));
     if (!transactionsHaveSyncIds && transactionRows.isNotEmpty) {
-      final transactionSyncIds = <List<Object?>>[['_sync_id', '_nasabah_sync_id']];
+      final transactionSyncIds = <List<Object?>>[['ID Sinkronisasi', 'ID Sinkronisasi Nasabah']];
       final transactionNumberIds = <List<Object?>>[];
       final customerNumberIds = <List<Object?>>[];
       for (var i = 1; i < transactionRows.length; i++) {
@@ -204,7 +219,7 @@ class GoogleSheetsSync {
           throw Exception('ID transaksi belum dapat dimigrasikan: nasabah terkait tidak ditemukan.');
         }
         transactionSyncIds.add([oldId, oldCustomerId]);
-        transactionNumberIds.add([hasData ? i : null]);
+        transactionNumberIds.add([hasData ? formatId(i) : null]);
         customerNumberIds.add([numberCustomerId]);
       }
       updates.add({'range': 'Transaksi!O1:P${transactionRows.length}', 'values': transactionSyncIds});
@@ -220,43 +235,45 @@ class GoogleSheetsSync {
           throw Exception('ID transaksi belum dapat dimigrasikan: nasabah terkait tidak ditemukan.');
         }
         final numberId = int.tryParse(_cell(transactionRows[i], 0));
-        if (syncId.isNotEmpty && (numberId == null || numberId < 1)) {
-          updates.add({'range': 'Transaksi!A${i + 1}', 'values': [[i]]});
+        if (syncId.isNotEmpty && (numberId == null || numberId < 1 || _cell(transactionRows[i], 0) != formatId(numberId))) {
+          updates.add({'range': 'Transaksi!A${i + 1}', 'values': [[formatId(numberId == null || numberId < 1 ? i : numberId)]]});
         }
         final numberCustomerId = customerIdBySyncId[customerSyncId];
-        final currentCustomerId = int.tryParse(_cell(transactionRows[i], 2));
+        final currentCustomerId = _cell(transactionRows[i], 2);
         if (numberCustomerId != null && currentCustomerId != numberCustomerId) {
           updates.add({'range': 'Transaksi!C${i + 1}', 'values': [[numberCustomerId]]});
         }
       }
     }
 
-    final feeRows = await values(id, 'RiwayatAdminFee!A1:J');
-    final feesHaveSyncIds = feeRows.isNotEmpty && _cell(feeRows.first, 9) == '_sync_id';
+    final feeRows = await values(id, "'$feeSheet'!A1:J");
+    final feesHaveSyncIds = feeRows.isNotEmpty &&
+      {'_sync_id', 'ID Sinkronisasi'}.contains(_cell(feeRows.first, 9));
     if (!feesHaveSyncIds && feeRows.isNotEmpty) {
-      final feeSyncIds = <List<Object?>>[['_sync_id']];
+      final feeSyncIds = <List<Object?>>[['ID Sinkronisasi']];
       final feeNumberIds = <List<Object?>>[];
       for (var i = 1; i < feeRows.length; i++) {
         feeSyncIds.add([_cell(feeRows[i], 0)]);
         final hasData = feeRows[i].any((cell) => cell != null && cell.toString().isNotEmpty);
-        feeNumberIds.add([hasData ? i : null]);
+        feeNumberIds.add([hasData ? formatId(i) : null]);
       }
-      updates.add({'range': 'RiwayatAdminFee!J1:J${feeRows.length}', 'values': feeSyncIds});
+      updates.add({'range': "'$feeSheet'!J1:J${feeRows.length}", 'values': feeSyncIds});
       if (feeNumberIds.isNotEmpty) {
-        updates.add({'range': 'RiwayatAdminFee!A2:A${feeRows.length}', 'values': feeNumberIds});
+        updates.add({'range': "'$feeSheet'!A2:A${feeRows.length}", 'values': feeNumberIds});
       }
     } else {
       for (var i = 1; i < feeRows.length; i++) {
         final syncId = _cell(feeRows[i], 9);
         final numberId = int.tryParse(_cell(feeRows[i], 0));
-        if (syncId.isNotEmpty && (numberId == null || numberId < 1)) {
-          updates.add({'range': 'RiwayatAdminFee!A${i + 1}', 'values': [[i]]});
+        if (syncId.isNotEmpty && (numberId == null || numberId < 1 || _cell(feeRows[i], 0) != formatId(numberId))) {
+          updates.add({'range': "'$feeSheet'!A${i + 1}", 'values': [[formatId(numberId == null || numberId < 1 ? i : numberId)]]});
         }
       }
     }
 
-    if (updates.isNotEmpty) {
-      await batchUpdateValues(id, updates, valueInputOption: 'USER_ENTERED');
+    if (updates.isNotEmpty) await batchUpdateValues(id, updates);
+    if (formulaUpdates.isNotEmpty) {
+      await batchUpdateValues(id, formulaUpdates, valueInputOption: 'USER_ENTERED');
     }
   }
 
@@ -271,7 +288,7 @@ class GoogleSheetsSync {
       sheetIds[properties['title'] as String] = (properties['sheetId'] as num).toInt();
     }
     final columns = <(String, int, int)>[
-      ('Nasabah', 7, 8), ('Transaksi', 14, 16), ('RiwayatAdminFee', 9, 10),
+      ('Nasabah', 7, 8), ('Transaksi', 14, 16), (feeSheet, 9, 10),
     ];
     final requests = <Map<String, Object?>>[];
     for (final (title, start, end) in columns) {
@@ -292,15 +309,15 @@ class GoogleSheetsSync {
         'fields': 'userEnteredFormat.numberFormat',
       }});
     }
-    formatColumn('Nasabah', 0, 1, 'NUMBER', '0');
+    formatColumn('Nasabah', 0, 1, 'TEXT', '@');
     formatColumn('Nasabah', 2, 4, 'DATE_TIME', 'yyyy-mm-dd hh:mm:ss');
-    formatColumn('Transaksi', 0, 1, 'NUMBER', '0');
-    formatColumn('Transaksi', 2, 3, 'NUMBER', '0');
+    formatColumn('Transaksi', 0, 1, 'TEXT', '@');
+    formatColumn('Transaksi', 2, 3, 'TEXT', '@');
     formatColumn('Transaksi', 11, 12, 'DATE_TIME', 'yyyy-mm-dd hh:mm:ss');
     formatColumn('Transaksi', 13, 14, 'DATE_TIME', 'yyyy-mm-dd hh:mm:ss');
-    formatColumn('RiwayatAdminFee', 0, 1, 'NUMBER', '0');
-    formatColumn('RiwayatAdminFee', 6, 7, 'DATE_TIME', 'yyyy-mm-dd hh:mm:ss');
-    formatColumn('RiwayatAdminFee', 8, 9, 'DATE_TIME', 'yyyy-mm-dd hh:mm:ss');
+    formatColumn(feeSheet, 0, 1, 'TEXT', '@');
+    formatColumn(feeSheet, 6, 7, 'DATE_TIME', 'yyyy-mm-dd hh:mm:ss');
+    formatColumn(feeSheet, 8, 9, 'DATE_TIME', 'yyyy-mm-dd hh:mm:ss');
     if (requests.isNotEmpty) {
       await _decode(await _client.post(Uri.https(
         'sheets.googleapis.com', '/v4/spreadsheets/$id:batchUpdate'),
