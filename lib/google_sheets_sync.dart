@@ -188,6 +188,39 @@ class GoogleSheetsSync {
     await _formatAndHideTechnicalColumns(id);
   }
 
+  Future<String> resetGeneration(String spreadsheetId) async {
+    final body = await _decode(await _client.get(Uri.https(
+      'www.googleapis.com', '/drive/v3/files/$spreadsheetId',
+      {'fields': 'id,appProperties'},
+    ), headers: _headers));
+    final properties = body['appProperties'] as Map<String, dynamic>? ?? {};
+    return properties['data_reset_generation'] as String? ?? '';
+  }
+
+  Future<String> clearAllData(String spreadsheetId) async {
+    await _decode(await _client.post(Uri.https(
+      'sheets.googleapis.com', '/v4/spreadsheets/$spreadsheetId/values:batchClear'),
+      headers: _headers,
+      body: jsonEncode({'ranges': [
+        'Nasabah!A2:H', 'Transaksi!A2:P', "'$feeSheet'!A2:J",
+      ]}),
+    ));
+    final current = await _decode(await _client.get(Uri.https(
+      'www.googleapis.com', '/drive/v3/files/$spreadsheetId',
+      {'fields': 'id,appProperties'},
+    ), headers: _headers));
+    final properties = Map<String, Object?>.from(
+      current['appProperties'] as Map<String, dynamic>? ?? {},
+    );
+    final generation = DateTime.now().toUtc().toIso8601String();
+    properties['data_reset_generation'] = generation;
+    await _decode(await _client.patch(Uri.https(
+      'www.googleapis.com', '/drive/v3/files/$spreadsheetId',
+      {'fields': 'id,appProperties'},
+    ), headers: _headers, body: jsonEncode({'appProperties': properties})));
+    return generation;
+  }
+
   Future<void> _writeLocalizedHeaders(String id) => batchUpdateValues(id, [
     {'range': 'Nasabah!A1:H1', 'values': [customerHeaders]},
     {'range': 'Transaksi!A1:P1', 'values': [transactionHeaders]},
