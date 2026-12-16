@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:math';
 import 'package:flutter/foundation.dart';
 import 'package:material_ui/material_ui.dart';
@@ -59,9 +60,17 @@ class Store {
   Store(this.db);
   final Database db;
 
+  Future<String?> getAppValue(String key) async {
+    final rows = await db.query('app_state', where: 'key=?', whereArgs: [key], limit: 1);
+    return rows.isEmpty ? null : rows.first['value'] as String?;
+  }
+
+  Future<void> setAppValue(String key, String value) => db.insert('app_state',
+      {'key': key, 'value': value}, conflictAlgorithm: ConflictAlgorithm.replace);
+
   static Future<Store> open() async {
     final file = kIsWeb ? 'banksampah.db' : path.join(await getDatabasesPath(), 'banksampah.db');
-    final db = await openDatabase(file, version: 1, onCreate: (db, _) async {
+    final db = await openDatabase(file, version: 2, onCreate: (db, _) async {
       await db.execute('CREATE TABLE nasabah(id TEXT PRIMARY KEY,nama TEXT NOT NULL COLLATE NOCASE UNIQUE,created_at TEXT NOT NULL)');
       await db.execute('''CREATE TABLE transaksi(
         id TEXT PRIMARY KEY,tipe TEXT NOT NULL,nasabah_id TEXT NOT NULL,nasabah_nama TEXT NOT NULL,
@@ -74,9 +83,14 @@ class Store {
       await db.execute('''CREATE TABLE riwayat_admin(id TEXT PRIMARY KEY,mode TEXT NOT NULL,mode_lama TEXT NOT NULL,nilai_lama REAL NOT NULL,
         nilai_baru REAL NOT NULL,catatan TEXT,diubah_pada TEXT NOT NULL,sync_status TEXT NOT NULL DEFAULT 'PENDING')''');
       await db.execute('CREATE TABLE sync_cursor(sheet TEXT PRIMARY KEY,row_index INTEGER NOT NULL)');
+      await db.execute('CREATE TABLE app_state(key TEXT PRIMARY KEY,value TEXT NOT NULL)');
       await db.insert('pengaturan', {'id': 1, 'mode': 'PERSEN', 'nilai': 2});
       await db.insert('riwayat_admin', {'id': newId(), 'mode': 'PERSEN', 'mode_lama': 'PERSEN', 'nilai_lama': 0,
         'nilai_baru': 2, 'catatan': 'Inisialisasi default 2%', 'diubah_pada': DateTime.now().toIso8601String()});
+    }, onUpgrade: (db, oldVersion, newVersion) async {
+      if (oldVersion < 2) {
+        await db.execute('CREATE TABLE app_state(key TEXT PRIMARY KEY,value TEXT NOT NULL)');
+      }
     });
     return Store(db);
   }
@@ -411,6 +425,7 @@ class _BankSampahAppState extends State<BankSampahApp> {
   GoogleSignInAccount? googleAccount;
   GoogleSheetsSync? sheets;
   String? spreadsheetId, spreadsheetUrl;
+  bool loginFlowRunning = false;
   final messengerKey = GlobalKey<ScaffoldMessengerState>();
   final google = GoogleSignIn.instance;
   late final Future<void> googleReady;
@@ -424,27 +439,23 @@ class _BankSampahAppState extends State<BankSampahApp> {
         clientId: kIsWeb ? googleServerClientId : null,
         serverClientId: kIsWeb ? null : googleServerClientId,
       );
-      if (kIsWeb) {
-        google.authenticationEvents.listen((event) {
-          if (event is GoogleSignInAuthenticationEventSignIn && mounted) {
-            setState(() {
-              account = event.user.email;
-              googleAccount = event.user;
-              entered = true;
-            });
-            messengerKey.currentState?.showSnackBar(const SnackBar(
-              content: Text('Akun Google tersambung. Buka Pengaturan untuk menghubungkan Google Sheets.'),
-            ));
-          }
-        }, onError: (Object error) {
+      google.authenticationEvents.listen((event) {
+        if (event is GoogleSignInAuthenticationEventSignIn) {
+          unawaited(_activateUser(event.user, restored: true));
+        }
+      }, onError: (Object error) {
           if (mounted) {
             messengerKey.currentState?.showSnackBar(
             SnackBar(content: Text('Login Google gagal: $error')),
           );
           }
-        });
-      }
+      });
       if (mounted) setState(() => googleInitialized = true);
+      final lightweight = google.attemptLightweightAuthentication();
+      if (lightweight != null) {
+        final user = await lightweight;
+        if (user != null) await _activateUser(user, restored: true);
+      }
     } catch (e) {
       googleInitializationError = e.toString();
       if (mounted) setState(() {});
@@ -454,19 +465,37 @@ class _BankSampahAppState extends State<BankSampahApp> {
     try {
       await googleReady;
       final user = await google.authenticate();
+      await _activateUser(user);
+    } catch (e) {
+      if (mounted) messengerKey.currentState?.showSnackBar(SnackBar(content: Text('Login Google belum dikonfigurasi: $e')));
+    }
+  }
+
+  Future<void> _activateUser(GoogleSignInAccount user, {bool restored = false}) async {
+    if (loginFlowRunning) return;
+    loginFlowRunning = true;
+    GoogleSheetsSync? client;
+    SpreadsheetInfo? info;
+    String? setupError;
+    try {
       final authorization = await user.authorizationClient.authorizeScopes(
         const ['https://www.googleapis.com/auth/drive.file']);
-      final client = GoogleSheetsSync(authorization.accessToken);
-      SpreadsheetInfo? info;
-      String? setupError;
-      try {
-        info = await client.ensureDatabase();
-        await widget.store.sync(client, info.id);
-      } catch (e) {
-        setupError = e.toString();
+      client = GoogleSheetsSync(authorization.accessToken);
+      final preferredId = await widget.store.getAppValue('spreadsheet_id');
+      info = await client.ensureDatabase(preferredId: preferredId);
+      await widget.store.setAppValue('spreadsheet_id', info.id);
+      await widget.store.sync(client, info.id);
+    } catch (e) {
+      setupError = e.toString();
+      client?.close();
+      client = null;
+      if (!restored) {
+        loginFlowRunning = false;
+        rethrow;
       }
-      if (mounted) {
-        setState(() {
+    }
+    if (mounted) {
+      setState(() {
         account = user.email;
         googleAccount = user;
         entered = true;
@@ -474,13 +503,12 @@ class _BankSampahAppState extends State<BankSampahApp> {
         spreadsheetId = info?.id;
         spreadsheetUrl = info?.url;
       });
+      if (setupError != null) {
+        messengerKey.currentState?.showSnackBar(SnackBar(
+          content: Text('Sesi Google dipulihkan, tetapi sinkronisasi perlu izin ulang: $setupError')));
       }
-      if (setupError != null && mounted) {
-        messengerKey.currentState?.showSnackBar(SnackBar(content: Text('Akun masuk, tetapi database Google Sheets belum siap: $setupError')));
-      }
-    } catch (e) {
-      if (mounted) messengerKey.currentState?.showSnackBar(SnackBar(content: Text('Login Google belum dikonfigurasi: $e')));
     }
+    loginFlowRunning = false;
   }
   Future<void> syncNow() async {
     final user = googleAccount;
@@ -489,8 +517,10 @@ class _BankSampahAppState extends State<BankSampahApp> {
       const ['https://www.googleapis.com/auth/drive.file']);
     final client = GoogleSheetsSync(authorization.accessToken);
     try {
-      final info = await client.ensureDatabase();
+      final preferredId = await widget.store.getAppValue('spreadsheet_id');
+      final info = await client.ensureDatabase(preferredId: preferredId);
       await widget.store.sync(client, info.id);
+      await widget.store.setAppValue('spreadsheet_id', info.id);
       final oldClient = sheets;
       sheets = client;
       oldClient?.close();

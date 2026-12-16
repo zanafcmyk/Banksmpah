@@ -50,23 +50,46 @@ class GoogleSheetsSync {
     return body;
   }
 
-  Future<SpreadsheetInfo> ensureDatabase() async {
-    final query = "appProperties has { key='app' and value='banksampah_db' } and trashed=false";
+  Future<SpreadsheetInfo> ensureDatabase({String? preferredId}) async {
+    if (preferredId != null && preferredId.isNotEmpty) {
+      try {
+        await _ensureTabs(preferredId);
+        return SpreadsheetInfo(id: preferredId,
+          url: 'https://docs.google.com/spreadsheets/d/$preferredId');
+      } catch (_) {
+        // The saved file may have been removed or access may have changed.
+        // Fall through to Drive discovery before creating anything new.
+      }
+    }
+    final query = "mimeType='$_driveMime' and trashed=false and "
+        "(appProperties has { key='app' and value='banksampah_db' } "
+        "or name='$databaseName' or name='Database_Bank_Sampah')";
     final driveUri = Uri.https('www.googleapis.com', '/drive/v3/files', {
       'q': query,
-      'pageSize': '10',
-      'fields': 'files(id,name,webViewLink,mimeType)',
+      'pageSize': '100',
+      'orderBy': 'createdTime asc',
+      'fields': 'files(id,name,webViewLink,mimeType,appProperties,createdTime)',
       'spaces': 'drive',
     });
     final found = await _decode(await _client.get(driveUri, headers: _headers));
     final files = (found['files'] as List<dynamic>? ?? []);
-    for (final item in files) {
-      if (item is Map<String, dynamic> && item['mimeType'] == _driveMime) {
+    final candidates = files.whereType<Map<String, dynamic>>().toList()
+      ..sort((a, b) {
+        final aTagged = (a['appProperties'] as Map<String, dynamic>?)?['app'] == appProperty;
+        final bTagged = (b['appProperties'] as Map<String, dynamic>?)?['app'] == appProperty;
+        if (aTagged != bTagged) return aTagged ? -1 : 1;
+        return (a['createdTime'] as String? ?? '').compareTo(b['createdTime'] as String? ?? '');
+      });
+    for (final item in candidates) {
+      if (item['mimeType'] == _driveMime) {
         final id = item['id'] as String;
-        if (item['name'] != databaseName) {
+        final appProperties = item['appProperties'] as Map<String, dynamic>? ?? {};
+        final needsTag = appProperties['app'] != appProperty;
+        if (item['name'] != databaseName || needsTag) {
+          final properties = Map<String, Object?>.from(appProperties)..['app'] = appProperty;
           await _decode(await _client.patch(
-            Uri.https('www.googleapis.com', '/drive/v3/files/$id', {'fields': 'id,name'}),
-            headers: _headers, body: jsonEncode({'name': databaseName}),
+            Uri.https('www.googleapis.com', '/drive/v3/files/$id', {'fields': 'id,name,appProperties'}),
+            headers: _headers, body: jsonEncode({'name': databaseName, 'appProperties': properties}),
           ));
         }
         await _ensureTabs(id);
