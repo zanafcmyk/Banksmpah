@@ -68,18 +68,6 @@ class Store {
   Future<void> setAppValue(String key, String value) => db.insert('app_state',
       {'key': key, 'value': value}, conflictAlgorithm: ConflictAlgorithm.replace);
 
-  Future<void> clearLocalRecords({required String spreadsheetId, required String resetGeneration}) async {
-    await db.transaction((tx) async {
-      await tx.delete('transaksi');
-      await tx.delete('nasabah');
-      await tx.delete('riwayat_admin');
-      await tx.delete('sync_cursor');
-      await tx.update('pengaturan', {'mode': 'PERSEN', 'nilai': 2}, where: 'id=1');
-      await tx.insert('app_state', {'key': 'reset_generation_$spreadsheetId', 'value': resetGeneration},
-          conflictAlgorithm: ConflictAlgorithm.replace);
-    });
-  }
-
   static Future<Store> open() async {
     final file = kIsWeb ? 'banksampah.db' : path.join(await getDatabasesPath(), 'banksampah.db');
     final db = await openDatabase(file, version: 2, onCreate: (db, _) async {
@@ -209,12 +197,6 @@ class Store {
   }
 
   Future<void> sync(GoogleSheetsSync api, String spreadsheetId) async {
-    final remoteResetGeneration = await api.resetGeneration(spreadsheetId);
-    final resetKey = 'reset_generation_$spreadsheetId';
-    final localResetGeneration = await getAppValue(resetKey) ?? '';
-    if (remoteResetGeneration.isNotEmpty && remoteResetGeneration != localResetGeneration) {
-      await clearLocalRecords(spreadsheetId: spreadsheetId, resetGeneration: remoteResetGeneration);
-    }
     final now = DateTime.now().toIso8601String();
 
     // Numeric sheet IDs are row-based; hidden UUIDs remain the stable sync keys.
@@ -548,27 +530,6 @@ class _BankSampahAppState extends State<BankSampahApp> {
       rethrow;
     }
   }
-  Future<void> clearAllData() async {
-    final user = googleAccount;
-    if (user == null) throw Exception('Akun Google belum tersambung.');
-    final authorization = await user.authorizationClient.authorizeScopes(
-      const ['https://www.googleapis.com/auth/drive.file']);
-    final client = GoogleSheetsSync(authorization.accessToken);
-    try {
-      final preferredId = await widget.store.getAppValue('spreadsheet_id');
-      final info = await client.ensureDatabase(preferredId: preferredId);
-      final generation = await client.clearAllData(info.id);
-      await widget.store.clearLocalRecords(spreadsheetId: info.id, resetGeneration: generation);
-      await widget.store.setAppValue('spreadsheet_id', info.id);
-      final oldClient = sheets;
-      sheets = client;
-      oldClient?.close();
-      if (mounted) setState(() { spreadsheetId = info.id; spreadsheetUrl = info.url; });
-    } catch (_) {
-      client.close();
-      rethrow;
-    }
-  }
   Future<void> logout() async {
     await google.signOut();
     sheets?.close();
@@ -589,7 +550,7 @@ class _BankSampahAppState extends State<BankSampahApp> {
         border: OutlineInputBorder(borderRadius: BorderRadius.circular(12), borderSide: const BorderSide(color: border)),
         enabledBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(12), borderSide: const BorderSide(color: border)))),
     home: entered ? Shell(store: widget.store, email: account, sheets: sheets, spreadsheetId: spreadsheetId,
-      spreadsheetUrl: spreadsheetUrl, onSync: syncNow, onClearAll: clearAllData, onLogout: logout)
+      spreadsheetUrl: spreadsheetUrl, onSync: syncNow, onLogout: logout)
       : Login(onLogin: login, googleReady: googleInitialized, googleError: googleInitializationError),
   );
 }
@@ -625,11 +586,9 @@ class Login extends StatelessWidget {
 
 class Shell extends StatefulWidget {
   const Shell({super.key, required this.store, required this.email, required this.sheets,
-    required this.spreadsheetId, required this.spreadsheetUrl, required this.onSync,
-    required this.onClearAll, required this.onLogout});
+    required this.spreadsheetId, required this.spreadsheetUrl, required this.onSync, required this.onLogout});
   final Store store; final String email; final GoogleSheetsSync? sheets;
   final String? spreadsheetId, spreadsheetUrl; final Future<void> Function() onSync;
-  final Future<void> Function() onClearAll;
   final VoidCallback onLogout;
   @override State<Shell> createState() => _ShellState();
 }
@@ -643,8 +602,7 @@ class _ShellState extends State<Shell> {
       History(store: widget.store, changed: changed, key: ValueKey('r$revision')),
       Settings(store: widget.store, email: widget.email, sheets: widget.sheets,
         spreadsheetId: widget.spreadsheetId, spreadsheetUrl: widget.spreadsheetUrl,
-        onSync: widget.onSync, onClearAll: widget.onClearAll, changed: changed,
-        onLogout: widget.onLogout, key: ValueKey('s$revision'))];
+        onSync: widget.onSync, changed: changed, onLogout: widget.onLogout, key: ValueKey('s$revision'))];
     return Scaffold(body: IndexedStack(index: selected, children: pages),
       bottomNavigationBar: NavigationBar(selectedIndex: selected, onDestinationSelected: (i) => setState(() => selected = i),
         destinations: const [NavigationDestination(icon: Icon(Icons.home_outlined), label: 'Beranda'),
@@ -904,10 +862,9 @@ class _WithdrawalsState extends State<Withdrawals> {
 class Settings extends StatefulWidget {
   const Settings({super.key, required this.store, required this.email, required this.sheets,
     required this.spreadsheetId, required this.spreadsheetUrl, required this.onSync,
-    required this.onClearAll, required this.changed, required this.onLogout});
+    required this.changed, required this.onLogout});
   final Store store; final String email; final GoogleSheetsSync? sheets;
   final String? spreadsheetId, spreadsheetUrl; final Future<void> Function() onSync;
-  final Future<void> Function() onClearAll;
   final VoidCallback changed, onLogout;
   @override State<Settings> createState() => _SettingsState();
 }
@@ -954,13 +911,6 @@ class _SettingsState extends State<Settings> {
         leading: const Icon(Icons.cloud_off_outlined, color: teal), title: const Text('Antrean lokal'),
         subtitle: Text('${snap.data ?? 0} transaksi/perubahan menunggu sinkronisasi'))),
     ])),
-    const SizedBox(height: 16),
-    SizedBox(width: double.infinity, child: OutlinedButton.icon(
-      style: OutlinedButton.styleFrom(foregroundColor: red),
-      onPressed: syncing ? null : clearAll,
-      icon: const Icon(Icons.delete_forever_outlined),
-      label: const Text('Bersihkan Semua Data'),
-    )),
     const SizedBox(height: 12),
     SizedBox(width: double.infinity, child: OutlinedButton.icon(
       onPressed: widget.onLogout, icon: const Icon(Icons.logout), label: const Text('Keluar (Logout)'))),
@@ -983,34 +933,6 @@ class _SettingsState extends State<Settings> {
       if (mounted) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Data berhasil disinkronkan.')));
     } catch (e) {
       if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(e.toString())));
-    }
-    if (mounted) setState(() => syncing = false);
-  }
-  Future<void> clearAll() async {
-    final confirmed = await showDialog<bool>(context: context, builder: (dialogContext) => AlertDialog(
-      title: const Text('Bersihkan semua data?'),
-      content: const Text('Data nasabah, transaksi, dan riwayat potongan admin di perangkat ini dan spreadsheet akan dihapus permanen. Pengaturan potongan kembali ke 2%. Perangkat lain akan menghapus data lokalnya saat sinkronisasi berikutnya.'),
-      actions: [
-        TextButton(onPressed: () => Navigator.pop(dialogContext, false), child: const Text('Batal')),
-        FilledButton(style: FilledButton.styleFrom(backgroundColor: red),
-          onPressed: () => Navigator.pop(dialogContext, true), child: const Text('Hapus Semua')),
-      ],
-    ));
-    if (confirmed != true || !mounted) return;
-    setState(() => syncing = true);
-    try {
-      await widget.onClearAll();
-      await load();
-      widget.changed();
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('Data aplikasi dan spreadsheet sudah dibersihkan.')));
-      }
-    } catch (e) {
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Data belum berhasil dibersihkan: $e')));
-      }
     }
     if (mounted) setState(() => syncing = false);
   }
