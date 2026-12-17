@@ -417,7 +417,7 @@ class BankSampahApp extends StatefulWidget {
   final Store store;
   @override State<BankSampahApp> createState() => _BankSampahAppState();
 }
-class _BankSampahAppState extends State<BankSampahApp> {
+class _BankSampahAppState extends State<BankSampahApp> with WidgetsBindingObserver {
   bool entered = false;
   bool googleInitialized = false;
   String? googleInitializationError;
@@ -426,12 +426,25 @@ class _BankSampahAppState extends State<BankSampahApp> {
   GoogleSheetsSync? sheets;
   String? spreadsheetId, spreadsheetUrl;
   bool loginFlowRunning = false;
+  bool syncInProgress = false;
+  late final Timer autoSyncTimer;
   final messengerKey = GlobalKey<ScaffoldMessengerState>();
   final google = GoogleSignIn.instance;
   late final Future<void> googleReady;
   @override void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     googleReady = initializeGoogle();
+    autoSyncTimer = Timer.periodic(const Duration(seconds: 20), (_) => unawaited(_tryAutoSync()));
+  }
+  @override void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    autoSyncTimer.cancel();
+    sheets?.close();
+    super.dispose();
+  }
+  @override void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) unawaited(_tryAutoSync());
   }
   Future<void> initializeGoogle() async {
     try {
@@ -510,11 +523,30 @@ class _BankSampahAppState extends State<BankSampahApp> {
     }
     loginFlowRunning = false;
   }
-  Future<void> syncNow() async {
+  Future<void> syncNow() => _syncWithGoogle(interactive: true);
+
+  Future<void> _tryAutoSync() async {
+    if (!entered || googleAccount == null || syncInProgress) return;
+    try {
+      if (await widget.store.pendingCount() > 0) {
+        await _syncWithGoogle(interactive: false);
+      }
+    } catch (_) {
+      // Keep the local queue; retry on the next timer or app resume.
+    }
+  }
+
+  Future<void> _syncWithGoogle({required bool interactive}) async {
+    if (syncInProgress) return;
+    syncInProgress = true;
+    try {
     final user = googleAccount;
     if (user == null) throw Exception('Masuk dengan Google untuk menyinkronkan data.');
-    final authorization = await user.authorizationClient.authorizeScopes(
-      const ['https://www.googleapis.com/auth/drive.file']);
+    const scopes = ['https://www.googleapis.com/auth/drive.file'];
+    final authorization = interactive
+        ? await user.authorizationClient.authorizeScopes(scopes)
+        : await user.authorizationClient.authorizationForScopes(scopes);
+    if (authorization == null) return;
     final client = GoogleSheetsSync(authorization.accessToken);
     try {
       final preferredId = await widget.store.getAppValue('spreadsheet_id');
@@ -528,6 +560,9 @@ class _BankSampahAppState extends State<BankSampahApp> {
     } catch (_) {
       client.close();
       rethrow;
+    }
+    } finally {
+      syncInProgress = false;
     }
   }
   Future<void> logout() async {
@@ -610,13 +645,18 @@ class _ShellState extends State<Shell> {
           NavigationDestination(icon: Icon(Icons.receipt_long_outlined), label: 'Riwayat'),
           NavigationDestination(icon: Icon(Icons.settings_outlined), label: 'Pengaturan')]),
       floatingActionButton: selected == 0 ? FloatingActionButton.extended(backgroundColor: green, foregroundColor: Colors.white,
-        onPressed: () => openForm(context, widget.store, 'SETOR', changed), icon: const Icon(Icons.add), label: const Text('Setor Sampah')) : null);
+        onPressed: () => openForm(context, widget.store, 'SETOR', changed, widget.onSync), icon: const Icon(Icons.add), label: const Text('Setor Sampah')) : null);
   }
 }
 
-Future<void> openForm(BuildContext context, Store store, String type, VoidCallback changed) async {
-  await Navigator.push(context, MaterialPageRoute(builder: (_) => EntryForm(store: store, type: type, changed: changed)));
+Future<void> openForm(BuildContext context, Store store, String type, VoidCallback changed,
+    Future<void> Function() onSync) async {
+  final saved = await Navigator.push<bool>(context,
+      MaterialPageRoute(builder: (_) => EntryForm(store: store, type: type, changed: changed)));
   changed();
+  if (saved == true) {
+    try { await onSync(); } catch (_) { /* Keep it queued for automatic retry. */ }
+  }
 }
 
 class Dashboard extends StatefulWidget {
@@ -670,10 +710,10 @@ class _DashboardState extends State<Dashboard> {
               ]),
           ])),
           const SizedBox(height: 12), Row(children: [
-            Expanded(child: SizedBox(height: 52, child: FilledButton.icon(onPressed: () => openForm(context, widget.store, 'SETOR', () => setState(() {})), icon: const Icon(Icons.add), label: const Text('Setor Sampah')))),
+            Expanded(child: SizedBox(height: 52, child: FilledButton.icon(onPressed: () => openForm(context, widget.store, 'SETOR', () => setState(() {}), widget.onSync), icon: const Icon(Icons.add), label: const Text('Setor Sampah')))),
             const SizedBox(width: 10), Expanded(child: SizedBox(height: 52,
               child: OutlinedButton.icon(style: OutlinedButton.styleFrom(backgroundColor: mint, foregroundColor: teal),
-                onPressed: () => openForm(context, widget.store, 'TARIK', () => setState(() {})), icon: const Icon(Icons.south_west), label: const Text('Tarik Saldo')))),
+                onPressed: () => openForm(context, widget.store, 'TARIK', () => setState(() {}), widget.onSync), icon: const Icon(Icons.south_west), label: const Text('Tarik Saldo')))),
           ]),
           const Padding(padding: EdgeInsets.fromLTRB(0, 20, 0, 8), child: Text('Transaksi Terbaru', style: TextStyle(fontSize: 20, fontWeight: FontWeight.w800, color: ink))),
           if (entries.isEmpty) const Empty(icon: Icons.receipt_long_outlined, title: 'Belum ada transaksi', detail: 'Catatan setor dan tarik akan tampil di sini.')
@@ -741,7 +781,7 @@ class _EntryFormState extends State<EntryForm> {
     if (isDeposit && quantity <= 0) { ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Isi jumlah sampah dengan benar.'))); return; }
     setState(() => busy = true);
     try { await widget.store.record(name: name.text, type: widget.type, amount: amountValue, kg: quantity, note: note.text);
-      widget.changed(); if (mounted) Navigator.pop(context);
+      widget.changed(); if (mounted) Navigator.pop(context, true);
     } catch (e) { if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(e.toString()))); }
     if (mounted) setState(() => busy = false);
   }
