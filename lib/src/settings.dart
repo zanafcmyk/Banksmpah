@@ -1,79 +1,226 @@
 part of '../main.dart';
 
 class Settings extends StatefulWidget {
-  const Settings({super.key, required this.store, required this.email, required this.sheets,
-    required this.spreadsheetId, required this.spreadsheetUrl, required this.onSync,
-    required this.changed, required this.onLogout});
-  final Store store; final String email; final GoogleSheetsSync? sheets;
-  final String? spreadsheetId, spreadsheetUrl; final Future<void> Function() onSync;
+  const Settings(
+      {super.key,
+      required this.store,
+      required this.email,
+      required this.sheets,
+      required this.spreadsheetId,
+      required this.spreadsheetUrl,
+      required this.onSync,
+      required this.changed,
+      required this.onLogout});
+  final Store store;
+  final String email;
+  final GoogleSheetsSync? sheets;
+  final String? spreadsheetId, spreadsheetUrl;
+  final Future<void> Function() onSync;
   final VoidCallback changed, onLogout;
-  @override State<Settings> createState() => _SettingsState();
+  @override
+  State<Settings> createState() => _SettingsState();
 }
+
 class _SettingsState extends State<Settings> {
-  String mode = 'PERSEN'; Fee current = const Fee('PERSEN', 2);
-  final value = TextEditingController(text: '2'), note = TextEditingController();
+  String mode = 'PERSEN';
+  Fee current = const Fee('PERSEN', 2);
+  final value = TextEditingController(text: '2'),
+      note = TextEditingController();
   bool busy = false, syncing = false;
-  @override void initState() { super.initState(); load(); }
-  Future<void> load() async { current = await widget.store.fee(); mode = current.mode; value.text = current.value.toString(); if (mounted) setState(() {}); }
-  @override void dispose() { value.dispose(); note.dispose(); super.dispose(); }
-  @override Widget build(BuildContext context) => Scaffold(appBar: AppBar(title: const Text('Pengaturan')), body: ListView(padding: const EdgeInsets.all(16), children: [
-    const Text('Potongan Admin', style: TextStyle(fontSize: 20, fontWeight: FontWeight.w800, color: ink)),
-    Card(child: Padding(padding: const EdgeInsets.all(16), child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-      Text('Aktif saat ini: ${current.label}', style: const TextStyle(color: teal, fontWeight: FontWeight.w700)),
-      const SizedBox(height: 14), SegmentedButton<String>(segments: const [ButtonSegment(value: 'PERSEN', label: Text('Persen (%)')), ButtonSegment(value: 'TUNAI', label: Text('Tunai (Rp)'))],
-        selected: {mode}, onSelectionChanged: (v) => setState(() => mode = v.first)),
-      const SizedBox(height: 12), TextField(controller: value, keyboardType: const TextInputType.numberWithOptions(decimal: true),
-        decoration: InputDecoration(labelText: mode == 'PERSEN' ? 'Persentase admin' : 'Potongan tetap', suffixText: mode == 'PERSEN' ? '%' : 'Rp')),
-      const SizedBox(height: 10), TextField(controller: note, decoration: const InputDecoration(labelText: 'Catatan alasan (opsional)')),
-      const Padding(padding: EdgeInsets.only(top: 8), child: Text('Hanya berlaku untuk transaksi setoran baru.', style: TextStyle(color: muted, fontSize: 12))),
-      const SizedBox(height: 12), SizedBox(width: double.infinity, child: FilledButton(onPressed: busy ? null : save, child: busy ? const CircularProgressIndicator() : const Text('Simpan Perubahan'))),
-    ]))),
-    const FieldLabel('Riwayat Perubahan Potongan Admin (Permanen)'),
-    FutureBuilder<List<Map<String, Object?>>>(future: widget.store.db.query('riwayat_admin', orderBy: 'diubah_pada DESC'),
-      builder: (context, snap) => Column(children: (snap.data ?? []).map((r) => Card(child: ListTile(leading: const Icon(Icons.history, color: teal),
-        title: Text('${r['nilai_lama']}${r['mode_lama'] == 'PERSEN' ? '%' : ' Rp'} → ${r['nilai_baru']}${r['mode'] == 'PERSEN' ? '%' : ' Rp'}'),
-        subtitle: Text((r['catatan'] as String?) ?? 'Perubahan admin'), trailing: const Icon(Icons.lock_outline, color: muted)))).toList())),
-    const FieldLabel('Database Google Sheets'),
-    Card(child: Column(children: [
-      ListTile(leading: const Icon(Icons.account_circle_outlined, color: teal), title: const Text('Akun Google'), subtitle: Text(widget.email)),
-      if (widget.spreadsheetUrl != null) ListTile(leading: const Icon(Icons.link, color: teal),
-        title: const Text('Link Google Sheets'), subtitle: Text(widget.spreadsheetUrl!, maxLines: 1, overflow: TextOverflow.ellipsis),
-        trailing: IconButton(tooltip: 'Salin link', icon: const Icon(Icons.copy), onPressed: () async {
-          await Clipboard.setData(ClipboardData(text: widget.spreadsheetUrl!));
-          if (context.mounted) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Link spreadsheet disalin.')));
-        })),
-       ListTile(leading: const Icon(Icons.sync, color: teal), title: const Text('Sinkronisasi penuh'),
-         subtitle: Text(widget.spreadsheetId == null
-           ? 'Ketuk untuk menghubungkan Google Sheets'
-           : 'Kirim antrean lokal dan ambil pembaruan dari perangkat lain'),
-        trailing: IconButton(onPressed: syncing ? null : syncNow,
-          icon: syncing ? const SizedBox.square(dimension: 20, child: CircularProgressIndicator(strokeWidth: 2)) : const Icon(Icons.sync))),
-      FutureBuilder<int>(future: widget.store.pendingCount(), builder: (context, snap) => ListTile(
-        leading: const Icon(Icons.cloud_off_outlined, color: teal), title: const Text('Antrean lokal'),
-        subtitle: Text('${snap.data ?? 0} transaksi/perubahan menunggu sinkronisasi'))),
-    ])),
-    const SizedBox(height: 12),
-    SizedBox(width: double.infinity, child: OutlinedButton.icon(
-      onPressed: widget.onLogout, icon: const Icon(Icons.logout), label: const Text('Keluar (Logout)'))),
-  ]));
+  @override
+  void initState() {
+    super.initState();
+    load();
+  }
+
+  Future<void> load() async {
+    final fee = await widget.store.fee();
+    if (!mounted) return;
+    setState(() {
+      current = fee;
+      mode = fee.mode;
+      value.text = fee.value.toString();
+    });
+  }
+
+  @override
+  void dispose() {
+    value.dispose();
+    note.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => Scaffold(
+      appBar: AppBar(title: const Text('Pengaturan')),
+      body: ListView(padding: const EdgeInsets.all(16), children: [
+        const Text('Potongan Admin',
+            style: TextStyle(
+                fontSize: 20, fontWeight: FontWeight.w800, color: ink)),
+        Card(
+            child: Padding(
+                padding: const EdgeInsets.all(16),
+                child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text('Aktif saat ini: ${current.label}',
+                          style: const TextStyle(
+                              color: teal, fontWeight: FontWeight.w700)),
+                      const SizedBox(height: 14),
+                      SegmentedButton<String>(
+                          segments: const [
+                            ButtonSegment(
+                                value: 'PERSEN', label: Text('Persen (%)')),
+                            ButtonSegment(
+                                value: 'TUNAI', label: Text('Tunai (Rp)'))
+                          ],
+                          selected: {
+                            mode
+                          },
+                          onSelectionChanged: (v) =>
+                              setState(() => mode = v.first)),
+                      const SizedBox(height: 12),
+                      TextField(
+                          controller: value,
+                          keyboardType: const TextInputType.numberWithOptions(
+                              decimal: true),
+                          decoration: InputDecoration(
+                              labelText: mode == 'PERSEN'
+                                  ? 'Persentase admin'
+                                  : 'Potongan tetap',
+                              suffixText: mode == 'PERSEN' ? '%' : 'Rp')),
+                      const SizedBox(height: 10),
+                      TextField(
+                          controller: note,
+                          decoration: const InputDecoration(
+                              labelText: 'Catatan alasan (opsional)')),
+                      const Padding(
+                          padding: EdgeInsets.only(top: 8),
+                          child: Text(
+                              'Hanya berlaku untuk transaksi setoran baru.',
+                              style: TextStyle(color: muted, fontSize: 12))),
+                      const SizedBox(height: 12),
+                      SizedBox(
+                          width: double.infinity,
+                          child: FilledButton(
+                              onPressed: busy ? null : save,
+                              child: busy
+                                  ? const CircularProgressIndicator()
+                                  : const Text('Simpan Perubahan'))),
+                    ]))),
+        const FieldLabel('Riwayat Perubahan Potongan Admin (Permanen)'),
+        FutureBuilder<List<Map<String, Object?>>>(
+            future: widget.store.db
+                .query('riwayat_admin', orderBy: 'diubah_pada DESC'),
+            builder: (context, snap) => Column(
+                children: (snap.data ?? [])
+                    .map((r) => Card(
+                        child: ListTile(
+                            leading: const Icon(Icons.history, color: teal),
+                            title: Text(
+                                '${r['nilai_lama']}${r['mode_lama'] == 'PERSEN' ? '%' : ' Rp'} → ${r['nilai_baru']}${r['mode'] == 'PERSEN' ? '%' : ' Rp'}'),
+                            subtitle: Text(
+                                (r['catatan'] as String?) ?? 'Perubahan admin'),
+                            trailing:
+                                const Icon(Icons.lock_outline, color: muted))))
+                    .toList())),
+        const FieldLabel('Database Google Sheets'),
+        Card(
+            child: Column(children: [
+          ListTile(
+              leading: const Icon(Icons.account_circle_outlined, color: teal),
+              title: const Text('Akun Google'),
+              subtitle: Text(widget.email)),
+          if (widget.spreadsheetUrl != null)
+            ListTile(
+                leading: const Icon(Icons.link, color: teal),
+                title: const Text('Link Google Sheets'),
+                subtitle: Text(widget.spreadsheetUrl!,
+                    maxLines: 1, overflow: TextOverflow.ellipsis),
+                trailing: IconButton(
+                    tooltip: 'Salin link',
+                    icon: const Icon(Icons.copy),
+                    onPressed: () async {
+                      await Clipboard.setData(
+                          ClipboardData(text: widget.spreadsheetUrl!));
+                      if (context.mounted) {
+                        ScaffoldMessenger.of(context).showSnackBar(
+                            const SnackBar(
+                                content: Text('Link spreadsheet disalin.')));
+                      }
+                    })),
+          ListTile(
+              leading: const Icon(Icons.sync, color: teal),
+              title: const Text('Sinkronisasi penuh'),
+              subtitle: Text(widget.spreadsheetId == null
+                  ? 'Ketuk untuk menghubungkan Google Sheets'
+                  : 'Kirim antrean lokal dan ambil pembaruan dari perangkat lain'),
+              trailing: IconButton(
+                  onPressed: syncing ? null : syncNow,
+                  icon: syncing
+                      ? const SizedBox.square(
+                          dimension: 20,
+                          child: CircularProgressIndicator(strokeWidth: 2))
+                      : const Icon(Icons.sync))),
+          FutureBuilder<int>(
+              future: widget.store.pendingCount(),
+              builder: (context, snap) => ListTile(
+                  leading: const Icon(Icons.cloud_off_outlined, color: teal),
+                  title: const Text('Antrean lokal'),
+                  subtitle: Text(
+                      '${snap.data ?? 0} transaksi/perubahan menunggu sinkronisasi'))),
+        ])),
+        const SizedBox(height: 12),
+        SizedBox(
+            width: double.infinity,
+            child: OutlinedButton.icon(
+                onPressed: widget.onLogout,
+                icon: const Icon(Icons.logout),
+                label: const Text('Keluar (Logout)'))),
+      ]));
   Future<void> save() async {
     final n = double.tryParse(value.text.replaceAll(',', '.'));
-    if (n == null) { ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Masukkan nilai potongan yang valid.'))); return; }
+    if (n == null || !n.isFinite) {
+      ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Masukkan nilai potongan yang valid.')));
+      return;
+    }
     setState(() => busy = true);
-    try { await widget.store.setFee(mode, n, note.text); await load(); widget.changed(); note.clear();
-      if (mounted) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Potongan admin tersimpan.')));
-    } catch (e) { if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(e.toString()))); }
+    try {
+      await widget.store.setFee(mode, n, note.text);
+      if (!mounted) return;
+      await load();
+      if (!mounted) return;
+      widget.changed();
+      note.clear();
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(content: Text('Potongan admin tersimpan.')));
+      }
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context)
+            .showSnackBar(SnackBar(content: Text(e.toString())));
+      }
+    }
     if (mounted) setState(() => busy = false);
   }
+
   Future<void> syncNow() async {
     setState(() => syncing = true);
     try {
       await widget.onSync();
       await load();
       widget.changed();
-      if (mounted) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Data berhasil disinkronkan.')));
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(content: Text('Data berhasil disinkronkan.')));
+      }
     } catch (e) {
-      if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(e.toString())));
+      if (mounted) {
+        ScaffoldMessenger.of(context)
+            .showSnackBar(SnackBar(content: Text(e.toString())));
+      }
     }
     if (mounted) setState(() => syncing = false);
   }
