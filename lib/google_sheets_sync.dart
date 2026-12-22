@@ -175,6 +175,7 @@ class GoogleSheetsSync {
       }),
     ));
     await _writeInitialHeaders(id);
+    await _ensureAlphabeticalViews(id);
     return SpreadsheetInfo(
         id: id,
         url: (created['spreadsheetUrl'] as String?) ??
@@ -264,6 +265,120 @@ class GoogleSheetsSync {
       await _migrateNumericIds(id);
       await _writeLocalizedHeaders(id);
       await _formatAndHideTechnicalColumns(id);
+    }
+    await _ensureAlphabeticalViews(id);
+  }
+
+  Future<void> _ensureAlphabeticalViews(String id) async {
+    final endpoint =
+        Uri.https('sheets.googleapis.com', '/v4/spreadsheets/$id:batchUpdate');
+    final metadata = await _decode(await _client.get(
+      Uri.https('sheets.googleapis.com', '/v4/spreadsheets/$id', {
+        'fields': 'sheets.properties(title,sheetId)',
+      }),
+      headers: _headers,
+    ));
+    final sheetIds = <String, int>{};
+    for (final sheet in metadata['sheets'] as List<dynamic>? ?? []) {
+      final properties =
+          (sheet as Map<String, dynamic>)['properties'] as Map<String, dynamic>;
+      sheetIds[properties['title'] as String] =
+          (properties['sheetId'] as num).toInt();
+    }
+    const titles = ['Daftar Nasabah A-Z', 'Daftar Transaksi A-Z'];
+    final missing =
+        titles.where((title) => !sheetIds.containsKey(title)).toList();
+    if (missing.isNotEmpty) {
+      final result = await _decode(await _client.post(endpoint,
+          headers: _headers,
+          body: jsonEncode({
+            'requests': [
+              for (final title in missing)
+                {
+                  'addSheet': {
+                    'properties': {'title': title}
+                  }
+                }
+            ]
+          })));
+      final replies = result['replies'] as List<dynamic>;
+      for (var i = 0; i < missing.length; i++) {
+        final properties = replies[i]['addSheet']['properties'];
+        sheetIds[missing[i]] = (properties['sheetId'] as num).toInt();
+      }
+    }
+    final headers = <List<String>>[
+      customerHeaders.take(7).toList(),
+      [...transactionHeaders.take(14), ...transactionHeaders.skip(16)],
+    ];
+    const formulas = [
+      '=IFERROR(SORT(FILTER(Nasabah!A2:G,Nasabah!B2:B<>""),2,TRUE),"")',
+      '=IFERROR(CHOOSECOLS(SORT(FILTER(Transaksi!A2:T,Transaksi!D2:D<>""),4,TRUE),1,2,3,4,5,6,7,8,9,10,11,12,13,14,17,18,19,20),"")',
+    ];
+    for (var i = 0; i < titles.length; i++) {
+      final title = titles[i];
+      // Preserve any existing contents in a user-created sheet of the same name.
+      if ((await values(id, "'$title'!A1:A1")).isNotEmpty) continue;
+      await update(
+          id,
+          "'$title'!A1",
+          [
+            headers[i],
+            [formulas[i]]
+          ],
+          valueInputOption: 'USER_ENTERED');
+      final sheetId = sheetIds[title]!;
+      await _decode(await _client.post(endpoint,
+          headers: _headers,
+          body: jsonEncode({
+            'requests': [
+              {
+                'updateSheetProperties': {
+                  'properties': {
+                    'sheetId': sheetId,
+                    'gridProperties': {'frozenRowCount': 1}
+                  },
+                  'fields': 'gridProperties.frozenRowCount'
+                }
+              },
+              {
+                'repeatCell': {
+                  'range': {
+                    'sheetId': sheetId,
+                    'startRowIndex': 0,
+                    'endRowIndex': 1,
+                    'startColumnIndex': 0,
+                    'endColumnIndex': headers[i].length
+                  },
+                  'cell': {
+                    'userEnteredFormat': {
+                      'backgroundColor': {
+                        'red': 0.02,
+                        'green': 0.47,
+                        'blue': 0.34
+                      },
+                      'textFormat': {
+                        'bold': true,
+                        'foregroundColor': {'red': 1, 'green': 1, 'blue': 1}
+                      },
+                      'wrapStrategy': 'WRAP'
+                    }
+                  },
+                  'fields': 'userEnteredFormat'
+                }
+              },
+              {
+                'autoResizeDimensions': {
+                  'dimensions': {
+                    'sheetId': sheetId,
+                    'dimension': 'COLUMNS',
+                    'startIndex': 0,
+                    'endIndex': headers[i].length
+                  }
+                }
+              }
+            ]
+          })));
     }
   }
 
