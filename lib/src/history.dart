@@ -44,7 +44,7 @@ class _HistoryState extends State<History> {
             int sum(String type, String field) => rows
                 .where((r) => r['tipe'] == type && r['status'] == 'AKTIF')
                 .fold<int>(0, (a, r) => a + (r[field] as num).round());
-            return ListView(padding: const EdgeInsets.all(16), children: [
+            return ListView(padding: pagePadding(context), children: [
               TextField(
                   decoration: const InputDecoration(
                       prefixIcon: Icon(Icons.search),
@@ -137,7 +137,7 @@ class _WithdrawalsState extends State<Withdrawals> {
             }).toList();
             final total = rows.fold<int>(
                 0, (a, r) => a + (r['total_bersih'] as num).round());
-            return ListView(padding: const EdgeInsets.all(16), children: [
+            return ListView(padding: pagePadding(context), children: [
               const PermanentNote(),
               const SizedBox(height: 12),
               TextField(

@@ -1,5 +1,12 @@
 part of '../main.dart';
 
+EdgeInsets pagePadding(BuildContext context,
+    {double top = 16, double bottom = 24}) {
+  final width = MediaQuery.sizeOf(context).width;
+  final horizontal = max(16.0, (width - 960) / 2);
+  return EdgeInsets.fromLTRB(horizontal, top, horizontal, bottom);
+}
+
 String formatKilograms(num value) => value
     .toStringAsFixed(3)
     .replaceFirst(RegExp(r'\.?0+$'), '')

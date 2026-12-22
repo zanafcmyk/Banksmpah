@@ -22,7 +22,7 @@ class _CustomersState extends State<Customers> {
                     .contains(query.toLowerCase()))
                 .toList();
             final sum = list.fold<num>(0, (a, p) => a + (p['saldo'] as num));
-            return ListView(padding: const EdgeInsets.all(16), children: [
+            return ListView(padding: pagePadding(context), children: [
               TextField(
                   decoration: const InputDecoration(
                       prefixIcon: Icon(Icons.search),
@@ -132,7 +132,7 @@ class CustomerDetail extends StatelessWidget {
             final rows = (snap.data ?? [])
                 .where((r) => r['nasabah_id'] == person['id'])
                 .toList();
-            return ListView(padding: const EdgeInsets.all(16), children: [
+            return ListView(padding: pagePadding(context), children: [
               Card(
                   color: mint,
                   child: Padding(

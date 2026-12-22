@@ -17,28 +17,55 @@ class EntryCard extends StatelessWidget {
         DateTime.tryParse(row['tanggal_waktu'] as String) ?? DateTime.now();
     final kg = (row['jumlah_kg'] as num?)?.toDouble() ?? 0;
     final net = (row['total_bersih'] as num).round();
+    final amount = Text((deposit ? '+ ' : '- ') + rupiah(net),
+        style: TextStyle(
+            color: deposit ? green : teal,
+            fontWeight: FontWeight.w800,
+            fontSize: 14));
     return Card(
-        child: ListTile(
-            onTap: onTap,
-            leading: CircleAvatar(
+        child: InkWell(
+      borderRadius: BorderRadius.circular(16),
+      onTap: onTap,
+      child: Padding(
+        padding: const EdgeInsets.all(14),
+        child: LayoutBuilder(builder: (context, constraints) {
+          final compact = constraints.maxWidth < 440;
+          return Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            CircleAvatar(
                 backgroundColor: mint,
                 child: Icon(deposit ? Icons.south_west : Icons.north_east,
                     color: deposit ? green : teal)),
-            title: Row(children: [
-              Expanded(
-                  child: Text(row['nasabah_nama'] as String,
-                      style: const TextStyle(fontWeight: FontWeight.w700))),
-              if (canceled) const Pill('BATAL', red)
-            ]),
-            subtitle: Text(
-                '${deposit ? 'Setor • ${kg.toString().replaceAll('.', ',')} kg' : 'Tarik • Permanen'} • ${date.day.toString().padLeft(2, '0')}/${date.month.toString().padLeft(2, '0')} • ${row['sync_status'] == 'SYNCED' ? 'Tersinkron' : 'Menunggu sync'}${((row['catatan'] as String?)?.isNotEmpty ?? false) ? ' • ${row['catatan'] as String}' : ''}',
-                maxLines: 2,
-                overflow: TextOverflow.ellipsis),
-            trailing: Text((deposit ? '+ ' : '- ') + rupiah(net),
-                style: TextStyle(
-                    color: deposit ? green : teal,
-                    fontWeight: FontWeight.w800,
-                    fontSize: 12))));
+            const SizedBox(width: 12),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(row['nasabah_nama'] as String,
+                      style: const TextStyle(
+                          color: ink,
+                          fontSize: 16,
+                          fontWeight: FontWeight.w700)),
+                  if (canceled) const Pill('BATAL', red),
+                  const SizedBox(height: 4),
+                  Text(
+                    '${deposit ? 'Setor • ${formatKilograms(kg)} kg' : 'Tarik • Permanen'} • ${date.day.toString().padLeft(2, '0')}/${date.month.toString().padLeft(2, '0')}',
+                    style: const TextStyle(color: muted, fontSize: 13),
+                  ),
+                  Text(
+                    '${row['sync_status'] == 'SYNCED' ? 'Tersinkron' : 'Menunggu sinkronisasi'}${((row['catatan'] as String?)?.isNotEmpty ?? false) ? ' • ${row['catatan'] as String}' : ''}',
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(color: muted, fontSize: 12),
+                  ),
+                  if (compact) ...[const SizedBox(height: 6), amount],
+                ],
+              ),
+            ),
+            if (!compact) ...[const SizedBox(width: 12), amount],
+          ]);
+        }),
+      ),
+    ));
   }
 }
 

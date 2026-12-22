@@ -53,7 +53,7 @@ class _SettingsState extends State<Settings> {
   @override
   Widget build(BuildContext context) => Scaffold(
       appBar: AppBar(title: const Text('Pengaturan')),
-      body: ListView(padding: const EdgeInsets.all(16), children: [
+      body: ListView(padding: pagePadding(context), children: [
         const Text('Potongan Admin',
             style: TextStyle(
                 fontSize: 20, fontWeight: FontWeight.w800, color: ink)),

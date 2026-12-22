@@ -368,15 +368,6 @@ class _ShellState extends State<Shell> {
                   icon: Icon(Icons.receipt_long_outlined), label: 'Riwayat'),
               NavigationDestination(
                   icon: Icon(Icons.settings_outlined), label: 'Pengaturan')
-            ]),
-        floatingActionButton: selected == 0
-            ? FloatingActionButton.extended(
-                backgroundColor: green,
-                foregroundColor: Colors.white,
-                onPressed: () => openForm(
-                    context, widget.store, 'SETOR', changed, widget.onSync),
-                icon: const Icon(Icons.add),
-                label: const Text('Setor Sampah'))
-            : null);
+            ]));
   }
 }

@@ -116,7 +116,7 @@ class _EntryFormState extends State<EntryForm> {
                 : deposit
                     ? 'Form Setor Sampah'
                     : 'Form Tarik Saldo')),
-        body: ListView(padding: const EdgeInsets.all(16), children: [
+        body: ListView(padding: pagePadding(context), children: [
           if (loadFailed)
             TextButton.icon(
                 onPressed: load,
