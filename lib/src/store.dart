@@ -112,12 +112,14 @@ class Store {
     final r = (await db.rawQuery('''SELECT
       COALESCE(SUM(CASE WHEN status='AKTIF' AND tipe='SETOR' THEN total_bersih
         WHEN status='AKTIF' AND tipe='TARIK' THEN -total_bersih ELSE 0 END),0) saldo,
+      COALESCE(SUM(CASE WHEN status='AKTIF' AND tipe='SETOR' THEN jumlah_kg ELSE 0 END),0) total_kg,
       COALESCE(SUM(CASE WHEN status='AKTIF' AND tipe='SETOR' AND substr(tanggal_waktu,1,10)=? THEN total_bersih ELSE 0 END),0) masuk,
       COALESCE(SUM(CASE WHEN status='AKTIF' AND tipe='SETOR' AND substr(tanggal_waktu,1,10)=? THEN potongan_admin ELSE 0 END),0) admin,
       COALESCE(SUM(CASE WHEN status='AKTIF' AND tipe='TARIK' AND substr(tanggal_waktu,1,10)=? THEN total_bersih ELSE 0 END),0) tarik
       FROM transaksi''', [day, day, day])).first;
     return {
       'saldo': r['saldo'] as num,
+      'total_kg': r['total_kg'] as num,
       'masuk': r['masuk'] as num,
       'admin': r['admin'] as num,
       'tarik': r['tarik'] as num

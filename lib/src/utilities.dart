@@ -1,5 +1,10 @@
 part of '../main.dart';
 
+String formatKilograms(num value) => value
+    .toStringAsFixed(3)
+    .replaceFirst(RegExp(r'\.?0+$'), '')
+    .replaceAll('.', ',');
+
 String rupiah(num n) {
   final digits = n.round().abs().toString();
   final out = StringBuffer();

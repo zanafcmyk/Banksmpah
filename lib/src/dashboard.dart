@@ -127,6 +127,20 @@ class _DashboardState extends State<Dashboard> {
                                         color: Colors.white,
                                         fontSize: 30,
                                         fontWeight: FontWeight.w800)),
+                                const SizedBox(height: 12),
+                                Row(children: [
+                                  const Icon(Icons.scale_outlined,
+                                      color: Colors.white, size: 20),
+                                  const SizedBox(width: 8),
+                                  Expanded(
+                                    child: Text(
+                                      'Total sampah terkumpul • ${formatKilograms(total['total_kg'] ?? 0)} kg',
+                                      style: const TextStyle(
+                                          color: Colors.white,
+                                          fontWeight: FontWeight.w700),
+                                    ),
+                                  ),
+                                ]),
                                 const SizedBox(height: 22),
                                 Row(children: [
                                   metric('Setor bersih hari ini',
