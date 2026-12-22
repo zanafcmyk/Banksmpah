@@ -86,9 +86,46 @@ class CustomerDetail extends StatelessWidget {
   final Store store;
   final Map<String, Object?> person;
   final VoidCallback changed;
+  Future<void> rename(BuildContext context) async {
+    final controller = TextEditingController(text: person['nama'] as String);
+    final name = await showDialog<String>(
+        context: context,
+        builder: (dialog) => AlertDialog(
+              title: const Text('Edit Nama Nasabah'),
+              content: TextField(
+                  controller: controller,
+                  decoration: const InputDecoration(labelText: 'Nama nasabah')),
+              actions: [
+                TextButton(
+                    onPressed: () => Navigator.pop(dialog),
+                    child: const Text('Batal')),
+                FilledButton(
+                    onPressed: () => Navigator.pop(dialog, controller.text),
+                    child: const Text('Simpan')),
+              ],
+            ));
+    controller.dispose();
+    if (name == null || !context.mounted) return;
+    try {
+      await store.renameCustomer(person['id'] as String, name);
+      changed();
+      if (context.mounted) Navigator.pop(context);
+    } catch (e) {
+      if (context.mounted) {
+        ScaffoldMessenger.of(context)
+            .showSnackBar(SnackBar(content: Text(e.toString())));
+      }
+    }
+  }
+
   @override
   Widget build(BuildContext context) => Scaffold(
-      appBar: AppBar(title: Text(person['nama'] as String)),
+      appBar: AppBar(title: Text(person['nama'] as String), actions: [
+        IconButton(
+            tooltip: 'Edit nama nasabah',
+            icon: const Icon(Icons.edit_outlined),
+            onPressed: () => rename(context)),
+      ]),
       body: FutureBuilder<List<Map<String, Object?>>>(
           future: store.entries(),
           builder: (context, snap) {

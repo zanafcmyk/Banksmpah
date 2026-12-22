@@ -5,39 +5,51 @@ class EntryForm extends StatefulWidget {
       {super.key,
       required this.store,
       required this.type,
-      required this.changed});
+      required this.changed,
+      this.initial});
   final Store store;
   final String type;
   final VoidCallback changed;
+  final Map<String, Object?>? initial;
   @override
   State<EntryForm> createState() => _EntryFormState();
 }
 
 class _EntryFormState extends State<EntryForm> {
-  final name = TextEditingController(),
-      kg = TextEditingController(),
-      amount = TextEditingController(),
-      note = TextEditingController();
+  final name = TextEditingController();
+  final amount = TextEditingController();
+  final note = TextEditingController();
+  final items = <WasteInput>[];
   List<Map<String, Object?>> people = [];
   Map<String, Object?>? selected;
   Fee fee = const Fee('PERSEN', 2);
   bool busy = false, loaded = false, loadFailed = false;
+  bool get deposit => widget.type == 'SETOR';
+  bool get editing => widget.initial != null;
+
   @override
   void initState() {
     super.initState();
+    final row = widget.initial;
+    if (row != null) {
+      name.text = row['nasabah_nama'] as String;
+      note.text = (row['catatan'] as String?) ?? '';
+      final saved = WasteItem.decode(row['rincian_sampah']);
+      if (saved.isNotEmpty) {
+        items.addAll(saved.map((i) =>
+            WasteInput(category: i.category, weight: i.kg, price: i.price)));
+      } else {
+        final weight = (row['jumlah_kg'] as num).toDouble();
+        final gross = (row['nominal_kotor'] as num).toDouble();
+        items.add(WasteInput(
+            category: 'Lainnya',
+            weight: weight > 0 ? weight : null,
+            price: weight > 0 ? gross / weight : null));
+      }
+    } else if (deposit) {
+      items.add(WasteInput());
+    }
     load();
-    name.addListener(nameChanged);
-    amount.addListener(refresh);
-    kg.addListener(refresh);
-  }
-
-  void refresh() {
-    if (mounted) setState(() {});
-  }
-
-  void nameChanged() {
-    if (selected != null && name.text != selected!['nama']) selected = null;
-    refresh();
   }
 
   Future<void> load() async {
@@ -52,29 +64,31 @@ class _EntryFormState extends State<EntryForm> {
         loadFailed = false;
       });
     } catch (e) {
-      if (mounted) {
-        setState(() => loadFailed = true);
-        ScaffoldMessenger.of(context)
-            .showSnackBar(SnackBar(content: Text('Gagal memuat formulir: $e')));
-      }
+      if (!mounted) return;
+      setState(() => loadFailed = true);
+      ScaffoldMessenger.of(context)
+          .showSnackBar(SnackBar(content: Text('Gagal memuat formulir: $e')));
     }
   }
 
-  int get amountValue =>
-      int.tryParse(amount.text.replaceAll(RegExp('[^0-9]'), '')) ?? 0;
+  int get withdrawal => int.tryParse(amount.text) ?? 0;
+  int get gross =>
+      deposit ? WasteItem.total(items.map((i) => i.item).toList()) : withdrawal;
+  bool get validItems => items.isNotEmpty && items.every((i) => i.valid);
   @override
   void dispose() {
     name.dispose();
-    kg.dispose();
     amount.dispose();
     note.dispose();
+    for (final item in items) {
+      item.dispose();
+    }
     super.dispose();
   }
 
   @override
   Widget build(BuildContext context) {
-    final deposit = widget.type == 'SETOR';
-    final matches = name.text.isEmpty || selected != null
+    final matches = name.text.isEmpty || selected != null || editing
         ? <Map<String, Object?>>[]
         : people
             .where((p) => (p['nama'] as String)
@@ -82,22 +96,20 @@ class _EntryFormState extends State<EntryForm> {
                 .contains(name.text.toLowerCase()))
             .take(4)
             .toList();
-    final cut = deposit ? fee.cut(amountValue) : 0;
+    final cut = deposit ? fee.cut(gross) : 0;
     final balance = (selected?['saldo'] as num?)?.round() ?? 0;
+    final canSave = loaded &&
+        !busy &&
+        name.text.trim().isNotEmpty &&
+        gross > 0 &&
+        (deposit ? validItems : selected != null && gross <= balance);
     return Scaffold(
         appBar: AppBar(
-            title: Text(deposit ? 'Form Setor Sampah' : 'Form Tarik Saldo'),
-            actions: deposit
-                ? null
-                : [
-                    TextButton(
-                        onPressed: () => Navigator.push(
-                            context,
-                            MaterialPageRoute(
-                                builder: (_) =>
-                                    Withdrawals(store: widget.store))),
-                        child: const Text('History'))
-                  ]),
+            title: Text(editing
+                ? 'Edit Setoran'
+                : deposit
+                    ? 'Form Setor Sampah'
+                    : 'Form Tarik Saldo')),
         body: ListView(padding: const EdgeInsets.all(16), children: [
           if (loadFailed)
             TextButton.icon(
@@ -107,6 +119,9 @@ class _EntryFormState extends State<EntryForm> {
           const FieldLabel('Nama Nasabah'),
           TextField(
               controller: name,
+              onChanged: (v) => setState(() {
+                    if (selected?['nama'] != v) selected = null;
+                  }),
               decoration: const InputDecoration(
                   prefixIcon: Icon(Icons.person_search),
                   hintText: 'Ketik nama nasabah...')),
@@ -121,58 +136,84 @@ class _EntryFormState extends State<EntryForm> {
                     selected = p;
                     name.text = p['nama'] as String;
                   }))),
-          if (deposit &&
-              loaded &&
-              selected == null &&
-              name.text.isNotEmpty &&
-              matches.isEmpty)
-            ListTile(
-                leading: const Icon(Icons.person_add, color: green),
-                title: Text('+ Tambah nasabah baru: ${name.text}')),
           if (!deposit && selected != null)
             Card(
                 color: mint,
                 child: ListTile(
-                    title: const Text('Saldo Tersedia',
-                        style: TextStyle(color: teal)),
-                    subtitle: Text(rupiah(balance),
-                        style: const TextStyle(
-                            fontSize: 24,
-                            fontWeight: FontWeight.w800,
-                            color: teal)),
+                    title: const Text('Saldo Tersedia'),
+                    subtitle: Text(rupiah(balance)),
                     trailing: TextButton(
-                        onPressed: () => amount.text = balance.toString(),
+                        onPressed: () =>
+                            setState(() => amount.text = balance.toString()),
                         child: const Text('Tarik Semua')))),
           if (deposit) ...[
-            const FieldLabel('Jumlah Sampah (kg)'),
-            TextField(
-                controller: kg,
-                keyboardType:
-                    const TextInputType.numberWithOptions(decimal: true),
-                decoration: const InputDecoration(
-                    hintText: 'Contoh: 2,5', suffixText: 'kg')),
-            const FieldLabel('Harga (Rp)'),
-            TextField(
-                controller: amount,
-                keyboardType: TextInputType.number,
-                decoration: const InputDecoration(
-                    prefixText: 'Rp ', hintText: 'Nominal kotor')),
+            const FieldLabel('Jenis Sampah'),
+            ...items.asMap().entries.map((entry) {
+              final index = entry.key;
+              final item = entry.value;
+              return Card(
+                  child: Padding(
+                      padding: const EdgeInsets.all(12),
+                      child: Column(children: [
+                        Row(children: [
+                          Expanded(
+                              child: DropdownButton<String>(
+                                  isExpanded: true,
+                                  value: item.category,
+                                  items: wasteCategories
+                                      .map((c) => DropdownMenuItem(
+                                          value: c, child: Text(c)))
+                                      .toList(),
+                                  onChanged: (v) {
+                                    if (v != null) {
+                                      setState(() => item.category = v);
+                                    }
+                                  })),
+                          if (items.length > 1)
+                            IconButton(
+                                tooltip: 'Hapus jenis',
+                                icon: const Icon(Icons.delete_outline),
+                                onPressed: () => setState(() {
+                                      items.removeAt(index);
+                                      item.dispose();
+                                    })),
+                        ]),
+                        TextField(
+                            controller: item.kg,
+                            keyboardType: const TextInputType.numberWithOptions(
+                                decimal: true),
+                            onChanged: (_) => setState(() {}),
+                            decoration:
+                                const InputDecoration(labelText: 'Berat (kg)')),
+                        TextField(
+                            controller: item.price,
+                            keyboardType: const TextInputType.numberWithOptions(
+                                decimal: true),
+                            onChanged: (_) => setState(() {}),
+                            decoration: const InputDecoration(
+                                labelText: 'Harga per kg (Rp)')),
+                        Align(
+                            alignment: Alignment.centerRight,
+                            child: Text(rupiah(
+                                (item.weight * item.unitPrice).isFinite
+                                    ? item.weight * item.unitPrice
+                                    : 0))),
+                      ])));
+            }),
+            TextButton.icon(
+                onPressed: () => setState(() => items.add(WasteInput())),
+                icon: const Icon(Icons.add),
+                label: const Text('Tambah jenis sampah')),
             Card(
                 color: mint,
                 child: Padding(
                     padding: const EdgeInsets.all(16),
                     child: Column(children: [
-                      const Align(
-                          alignment: Alignment.centerLeft,
-                          child: Text('Rincian Otomatis',
-                              style: TextStyle(
-                                  fontWeight: FontWeight.w800, color: teal))),
-                      const SizedBox(height: 12),
-                      line('Harga Kotor', rupiah(amountValue)),
+                      line('Total berat',
+                          '${items.fold<double>(0, (sum, i) => sum + (i.weight.isFinite ? i.weight : 0))} kg'),
+                      line('Total harga kotor', rupiah(gross)),
                       line('Potongan Admin (${fee.label})', '- ${rupiah(cut)}'),
-                      const Divider(),
-                      line('Masuk Saldo Nasabah (Bersih)',
-                          rupiah(max(0, amountValue - cut)),
+                      line('Masuk saldo nasabah', rupiah(max(0, gross - cut)),
                           color: green, bold: true),
                     ]))),
           ] else ...[
@@ -180,13 +221,11 @@ class _EntryFormState extends State<EntryForm> {
             TextField(
                 controller: amount,
                 keyboardType: TextInputType.number,
-                decoration: const InputDecoration(
-                    prefixText: 'Rp ', hintText: 'Nominal penarikan')),
-            if (amountValue > balance)
-              Padding(
-                  padding: const EdgeInsets.only(top: 8),
-                  child: Text('Nominal melebihi saldo ${rupiah(balance)}',
-                      style: const TextStyle(color: red))),
+                onChanged: (_) => setState(() {}),
+                decoration: const InputDecoration(prefixText: 'Rp ')),
+            if (gross > balance)
+              Text('Nominal melebihi saldo ${rupiah(balance)}',
+                  style: const TextStyle(color: red)),
           ],
           const FieldLabel('Catatan (Opsional)'),
           TextField(
@@ -199,19 +238,14 @@ class _EntryFormState extends State<EntryForm> {
           SizedBox(
               height: 54,
               child: FilledButton(
-                  style: FilledButton.styleFrom(
-                      backgroundColor: deposit ? green : teal),
-                  onPressed: !loaded ||
-                          busy ||
-                          amountValue < 1 ||
-                          name.text.trim().isEmpty ||
-                          (!deposit &&
-                              (selected == null || amountValue > balance))
-                      ? null
-                      : save,
+                  onPressed: canSave ? save : null,
                   child: busy
                       ? const CircularProgressIndicator()
-                      : Text(deposit ? 'Simpan Setoran' : 'Simpan Penarikan'))),
+                      : Text(editing
+                          ? 'Simpan Perubahan'
+                          : deposit
+                              ? 'Simpan Setoran'
+                              : 'Simpan Penarikan'))),
           if (!deposit)
             const Padding(
                 padding: EdgeInsets.only(top: 12), child: PermanentNote()),
@@ -219,29 +253,30 @@ class _EntryFormState extends State<EntryForm> {
   }
 
   Future<void> save() async {
-    final isDeposit = widget.type == 'SETOR';
-    final quantity = double.tryParse(kg.text.replaceAll(',', '.')) ?? 0;
-    if (isDeposit && (!quantity.isFinite || quantity <= 0)) {
-      ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('Isi jumlah sampah dengan benar.')));
-      return;
-    }
     setState(() => busy = true);
     try {
-      await widget.store.record(
-          name: name.text,
-          type: widget.type,
-          amount: amountValue,
-          kg: quantity,
-          note: note.text);
-      widget.changed();
-      if (mounted) Navigator.pop(context, true);
-    } catch (e) {
-      if (mounted) {
-        ScaffoldMessenger.of(context)
-            .showSnackBar(SnackBar(content: Text(e.toString())));
+      final values =
+          deposit ? items.map((i) => i.item).toList() : <WasteItem>[];
+      if (editing) {
+        await widget.store.editDeposit(
+            widget.initial!['id'] as String, name.text, values, note.text);
+      } else {
+        await widget.store.record(
+            name: name.text,
+            type: widget.type,
+            amount: gross,
+            kg: values.fold<double>(0, (sum, i) => sum + i.kg),
+            items: values,
+            note: note.text);
       }
+      if (!mounted) return;
+      widget.changed();
+      Navigator.pop(context, true);
+    } catch (e) {
+      if (!mounted) return;
+      setState(() => busy = false);
+      ScaffoldMessenger.of(context)
+          .showSnackBar(SnackBar(content: Text(e.toString())));
     }
-    if (mounted) setState(() => busy = false);
   }
 }

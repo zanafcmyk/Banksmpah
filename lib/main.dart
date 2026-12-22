@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:math';
 import 'package:flutter/foundation.dart';
 import 'package:material_ui/material_ui.dart';
@@ -15,6 +16,7 @@ part 'src/store.dart';
 part 'src/app.dart';
 part 'src/dashboard.dart';
 part 'src/entry_form.dart';
+part 'src/waste_items.dart';
 part 'src/customers.dart';
 part 'src/history.dart';
 part 'src/settings.dart';

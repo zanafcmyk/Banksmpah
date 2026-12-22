@@ -29,16 +29,16 @@ class Store {
     final file = kIsWeb
         ? 'banksampah.db'
         : path.join(await getDatabasesPath(), 'banksampah.db');
-    final db = await openDatabase(file, version: 2, onCreate: (db, _) async {
+    final db = await openDatabase(file, version: 3, onCreate: (db, _) async {
       await db.execute(
-          'CREATE TABLE nasabah(id TEXT PRIMARY KEY,nama TEXT NOT NULL COLLATE NOCASE UNIQUE,created_at TEXT NOT NULL)');
+          "CREATE TABLE nasabah(id TEXT PRIMARY KEY,nama TEXT NOT NULL COLLATE NOCASE UNIQUE,created_at TEXT NOT NULL,sync_status TEXT NOT NULL DEFAULT 'PENDING')");
       await db.execute('''CREATE TABLE transaksi(
         id TEXT PRIMARY KEY,tipe TEXT NOT NULL,nasabah_id TEXT NOT NULL,nasabah_nama TEXT NOT NULL,
         jumlah_kg REAL NOT NULL DEFAULT 0,nominal_kotor INTEGER NOT NULL,persen_admin REAL NOT NULL DEFAULT 0,
         potongan_admin INTEGER NOT NULL DEFAULT 0,total_bersih INTEGER NOT NULL,status TEXT NOT NULL DEFAULT 'AKTIF',
         catatan TEXT,tanggal_waktu TEXT NOT NULL,source_device TEXT NOT NULL DEFAULT 'Android',
         sync_status TEXT NOT NULL DEFAULT 'PENDING',synced_at TEXT,saldo_sebelum INTEGER NOT NULL DEFAULT 0,
-        saldo_sesudah INTEGER NOT NULL DEFAULT 0)''');
+        saldo_sesudah INTEGER NOT NULL DEFAULT 0,rincian_sampah TEXT NOT NULL DEFAULT '')''');
       await db.execute(
           'CREATE TABLE pengaturan(id INTEGER PRIMARY KEY CHECK(id=1),mode TEXT NOT NULL,nilai REAL NOT NULL)');
       await db.execute(
@@ -62,6 +62,12 @@ class Store {
       if (oldVersion < 2) {
         await db.execute(
             'CREATE TABLE app_state(key TEXT PRIMARY KEY,value TEXT NOT NULL)');
+      }
+      if (oldVersion < 3) {
+        await db.execute(
+            "ALTER TABLE transaksi ADD COLUMN rincian_sampah TEXT NOT NULL DEFAULT ''");
+        await db.execute(
+            "ALTER TABLE nasabah ADD COLUMN sync_status TEXT NOT NULL DEFAULT 'SYNCED'");
       }
     });
     return Store(db);
@@ -123,6 +129,7 @@ class Store {
       required String type,
       required int amount,
       double kg = 0,
+      List<WasteItem> items = const [],
       String note = ''}) async {
     final clean = name.trim();
     if (clean.isEmpty || amount < 1) {
@@ -135,7 +142,8 @@ class Store {
         await tx.insert('nasabah', {
           'id': newId(),
           'nama': clean,
-          'created_at': DateTime.now().toIso8601String()
+          'created_at': DateTime.now().toIso8601String(),
+          'sync_status': 'PENDING',
         });
         found = await tx.query('nasabah',
             where: 'nama=?', whereArgs: [clean], limit: 1);
@@ -162,6 +170,9 @@ class Store {
         'nasabah_id': person['id'],
         'nasabah_nama': person['nama'],
         'jumlah_kg': type == 'SETOR' ? kg : 0,
+        'rincian_sampah': type == 'SETOR'
+            ? jsonEncode(items.map((i) => i.toJson()).toList())
+            : '',
         'nominal_kotor': amount,
         'persen_admin':
             type == 'SETOR' && setting.mode == 'PERSEN' ? setting.value : 0,
@@ -181,6 +192,94 @@ class Store {
   Future<void> cancelDeposit(String id) =>
       db.update('transaksi', {'status': 'BATAL', 'sync_status': 'PENDING'},
           where: "id=? AND tipe='SETOR' AND status='AKTIF'", whereArgs: [id]);
+
+  Future<void> editDeposit(
+      String id, String name, List<WasteItem> items, String note) async {
+    final clean = name.trim();
+    if (clean.isEmpty ||
+        items.isEmpty ||
+        items.any((i) =>
+            !i.kg.isFinite || !i.price.isFinite || i.kg <= 0 || i.price <= 0)) {
+      throw Exception('Isi nama, kategori, berat, dan harga dengan benar.');
+    }
+    final amount = WasteItem.total(items);
+    if (amount < 1) throw Exception('Total setoran harus lebih dari nol.');
+    await db.transaction((tx) async {
+      final rows = await tx.query('transaksi',
+          where: "id=? AND tipe='SETOR' AND status='AKTIF'", whereArgs: [id]);
+      if (rows.isEmpty) throw Exception('Setoran aktif tidak ditemukan.');
+      final old = rows.first;
+      var people = await tx.query('nasabah',
+          where: 'nama=?', whereArgs: [clean], limit: 1);
+      if (people.isEmpty) {
+        await tx.insert('nasabah', {
+          'id': newId(),
+          'nama': clean,
+          'created_at': DateTime.now().toIso8601String(),
+          'sync_status': 'PENDING',
+        });
+        people = await tx.query('nasabah',
+            where: 'nama=?', whereArgs: [clean], limit: 1);
+      }
+      final person = people.first;
+      final percent = (old['persen_admin'] as num).toDouble();
+      final cut = percent > 0
+          ? (amount * percent / 100).round()
+          : (old['potongan_admin'] as num).toInt();
+      final net = max(0, amount - cut);
+      Future<int> balance(String customer, {String? before}) async {
+        final result = await tx.rawQuery('''SELECT COALESCE(SUM(CASE
+          WHEN tipe='SETOR' THEN total_bersih WHEN tipe='TARIK' THEN -total_bersih ELSE 0 END),0) saldo
+          FROM transaksi WHERE nasabah_id=? AND id<>? AND status='AKTIF'
+          ${before == null ? '' : 'AND tanggal_waktu<?'}''',
+            [customer, id, if (before != null) before]);
+        return (result.first['saldo'] as num).round();
+      }
+
+      final target = person['id'] as String;
+      final previous = old['nasabah_id'] as String;
+      if ((target == previous && await balance(target) + net < 0) ||
+          (target != previous && await balance(previous) < 0)) {
+        throw Exception('Perubahan membuat saldo nasabah negatif.');
+      }
+      final before =
+          await balance(target, before: old['tanggal_waktu'] as String);
+      await tx.update(
+          'transaksi',
+          {
+            'nasabah_id': target,
+            'nasabah_nama': person['nama'],
+            'jumlah_kg': items.fold<double>(0, (sum, i) => sum + i.kg),
+            'rincian_sampah': jsonEncode(items.map((i) => i.toJson()).toList()),
+            'nominal_kotor': amount,
+            'potongan_admin': cut,
+            'total_bersih': net,
+            'catatan': note.trim(),
+            'saldo_sebelum': before,
+            'saldo_sesudah': before + net,
+            'sync_status': 'PENDING',
+          },
+          where: 'id=?',
+          whereArgs: [id]);
+    });
+  }
+
+  Future<void> renameCustomer(String id, String name) async {
+    final clean = name.trim();
+    if (clean.isEmpty) throw Exception('Nama nasabah wajib diisi.');
+    await db.transaction((tx) async {
+      final duplicate = await tx
+          .query('nasabah', where: 'nama=? AND id<>?', whereArgs: [clean, id]);
+      if (duplicate.isNotEmpty) {
+        throw Exception('Nama nasabah sudah digunakan.');
+      }
+      await tx.update('nasabah', {'nama': clean, 'sync_status': 'PENDING'},
+          where: 'id=?', whereArgs: [id]);
+      await tx.update(
+          'transaksi', {'nasabah_nama': clean, 'sync_status': 'PENDING'},
+          where: 'nasabah_id=?', whereArgs: [id]);
+    });
+  }
 
   Future<void> setFee(String mode, double value, String note) async {
     if (value < 0 || (mode == 'PERSEN' && value > 100)) {
@@ -223,6 +322,7 @@ class Store {
 
   Future<int> pendingCount() async {
     final row = (await db.rawQuery('''SELECT
+      (SELECT COUNT(*) FROM nasabah WHERE sync_status='PENDING') +
       (SELECT COUNT(*) FROM transaksi WHERE sync_status='PENDING') +
       (SELECT COUNT(*) FROM riwayat_admin WHERE sync_status='PENDING') AS count'''))
         .first;
@@ -235,6 +335,7 @@ class Store {
     // Numeric sheet IDs are row-based; hidden UUIDs remain the stable sync keys.
     final remoteCustomerRows = await api.values(spreadsheetId, 'Nasabah!A:H');
     final customerNumberByUuid = <String, String>{};
+    final customerRowByUuid = <String, int>{};
     final customerRepairs = <Map<String, Object?>>[];
     for (var i = 1; i < remoteCustomerRows.length; i++) {
       final uuid = _cell(remoteCustomerRows[i], 7);
@@ -266,14 +367,29 @@ class Store {
         });
       }
       customerNumberByUuid[uuid] = formattedNumberId;
+      customerRowByUuid[uuid] = rowNumber;
     }
     await api.batchUpdateValues(spreadsheetId, customerRepairs,
         valueInputOption: 'USER_ENTERED');
     final localCustomers = await db.query('nasabah', orderBy: 'created_at');
     final customerAdds = <List<Object?>>[];
+    final customerSyncIds = <String>[];
     for (final c in localCustomers) {
       final id = c['id'] as String;
-      if (customerNumberByUuid.containsKey(id)) continue;
+      final existingRow = customerRowByUuid[id];
+      if (existingRow != null) {
+        if (c['sync_status'] == 'PENDING') {
+          await api.update(spreadsheetId, 'Nasabah!B$existingRow', [
+            [c['nama']]
+          ]);
+          await api.update(spreadsheetId, 'Nasabah!D$existingRow', [
+            [now]
+          ]);
+          customerSyncIds.add(id);
+        }
+        continue;
+      }
+      customerSyncIds.add(id);
       customerAdds.add([
         null,
         c['nama'],
@@ -312,9 +428,17 @@ class Store {
           customerRows,
           valueInputOption: 'USER_ENTERED');
     }
+    if (customerSyncIds.isNotEmpty) {
+      final batch = db.batch();
+      for (final id in customerSyncIds) {
+        batch.update('nasabah', {'sync_status': 'SYNCED'},
+            where: 'id=?', whereArgs: [id]);
+      }
+      await batch.commit(noResult: true);
+    }
 
     final remoteTransactionRows =
-        await api.values(spreadsheetId, 'Transaksi!A:P');
+        await api.values(spreadsheetId, 'Transaksi!A:T');
     final transactionRows = <String, int>{};
     final transactionRepairs = <Map<String, Object?>>[];
     for (var i = 1; i < remoteTransactionRows.length; i++) {
@@ -347,45 +471,44 @@ class Store {
     for (final t in localPending) {
       final id = t['id'] as String;
       final remoteRow = transactionRows[id];
+      final customerNumberId = customerNumberByUuid[t['nasabah_id'] as String];
+      if (customerNumberId == null) {
+        throw Exception('ID nasabah belum tersinkron. Coba sinkronkan ulang.');
+      }
+      final items = WasteItem.decode(t['rincian_sampah']);
+      final values = <Object?>[
+        t['tipe'],
+        customerNumberId,
+        t['nasabah_nama'],
+        t['jumlah_kg'],
+        t['nominal_kotor'],
+        t['persen_admin'],
+        t['potongan_admin'],
+        t['total_bersih'],
+        t['status'],
+        t['catatan'],
+        t['tanggal_waktu'],
+        t['source_device'],
+        now,
+        id,
+        t['nasabah_id'],
+        items.map((i) => i.category).join(', '),
+        t['rincian_sampah'] ?? '',
+        t['saldo_sebelum'],
+        t['saldo_sesudah'],
+      ];
       if (remoteRow != null) {
-        await api.update(spreadsheetId, 'Transaksi!J$remoteRow', [
-          [t['status']]
-        ]);
-        await api.update(spreadsheetId, 'Transaksi!N$remoteRow', [
-          [now]
-        ]);
+        await api.update(
+            spreadsheetId, 'Transaksi!B$remoteRow:T$remoteRow', [values]);
       } else {
-        final customerNumberId =
-            customerNumberByUuid[t['nasabah_id'] as String];
-        if (customerNumberId == null) {
-          throw Exception(
-              'ID nasabah belum tersinkron. Coba sinkronkan ulang.');
-        }
-        transactionAdds.add([
-          null,
-          t['tipe'],
-          customerNumberId,
-          t['nasabah_nama'],
-          t['jumlah_kg'],
-          t['nominal_kotor'],
-          t['persen_admin'],
-          t['potongan_admin'],
-          t['total_bersih'],
-          t['status'],
-          t['catatan'],
-          t['tanggal_waktu'],
-          t['source_device'],
-          now,
-          id,
-          t['nasabah_id'],
-        ]);
+        transactionAdds.add([null, ...values]);
         transactionSyncIds.add(id);
         continue;
       }
       transactionSyncIds.add(id);
     }
     final transactionFirstRow =
-        await api.append(spreadsheetId, 'Transaksi!A:P', transactionAdds);
+        await api.append(spreadsheetId, 'Transaksi!A:T', transactionAdds);
     if (transactionFirstRow != null) {
       await api.update(
           spreadsheetId,
@@ -484,16 +607,27 @@ class Store {
             'id': _cell(row, 7),
             'nama': _cell(row, 1),
             'created_at': _cell(row, 2, now),
+            'sync_status': 'SYNCED',
           },
           conflictAlgorithm: ConflictAlgorithm.ignore);
     }
     if (customerDelta.isNotEmpty) {
       await _setCursor('Nasabah', customerCursor + customerDelta.length);
     }
+    final latestCustomers = await api.values(spreadsheetId, 'Nasabah!A:H');
+    for (final row in latestCustomers.skip(1)) {
+      final id = _cell(row, 7);
+      final name = _cell(row, 1);
+      if (id.isEmpty || name.isEmpty) continue;
+      await db.update('nasabah', {'nama': name},
+          where: "id=? AND sync_status='SYNCED'",
+          whereArgs: [id],
+          conflictAlgorithm: ConflictAlgorithm.ignore);
+    }
 
     final transactionCursor = await _cursor('Transaksi');
     final transactionDelta = await api.values(
-        spreadsheetId, 'Transaksi!A${transactionCursor + 1}:P');
+        spreadsheetId, 'Transaksi!A${transactionCursor + 1}:T');
     for (final row in transactionDelta) {
       if (_cell(row, 14).isEmpty || _cell(row, 1).isEmpty) continue;
       await db.insert(
@@ -514,8 +648,9 @@ class Store {
             'source_device': _cell(row, 12, 'Android'),
             'sync_status': 'SYNCED',
             'synced_at': _cell(row, 13, now),
-            'saldo_sebelum': 0,
-            'saldo_sesudah': 0,
+            'rincian_sampah': _cell(row, 17),
+            'saldo_sebelum': _integer(row, 18),
+            'saldo_sesudah': _integer(row, 19),
           },
           conflictAlgorithm: ConflictAlgorithm.ignore);
     }
@@ -524,18 +659,32 @@ class Store {
           'Transaksi', transactionCursor + transactionDelta.length);
     }
 
-    // Status is the only mutable transaction field. Read its slim columns so
-    // a cancellation from another phone is reflected on this one.
-    final remoteIds = await api.values(spreadsheetId, 'Transaksi!O:O');
-    final remoteStatuses = await api.values(spreadsheetId, 'Transaksi!J:J');
-    for (var i = 1; i < remoteIds.length && i < remoteStatuses.length; i++) {
-      final id = _cell(remoteIds[i], 0);
-      if (id.isEmpty) continue;
-      final status = _cell(remoteStatuses[i], 0, 'AKTIF');
-      if (status == 'BATAL') {
-        await db.update('transaksi', {'status': 'BATAL'},
-            where: "id=? AND sync_status='SYNCED'", whereArgs: [id]);
-      }
+    // Read the latest rows after uploads so edits from other devices are visible.
+    final latestTransactions = await api.values(spreadsheetId, 'Transaksi!A:T');
+    for (final row in latestTransactions.skip(1)) {
+      final id = _cell(row, 14);
+      if (id.isEmpty || _cell(row, 1).isEmpty) continue;
+      await db.update(
+          'transaksi',
+          {
+            'tipe': _cell(row, 1),
+            'nasabah_id': _cell(row, 15),
+            'nasabah_nama': _cell(row, 3),
+            'jumlah_kg': _decimal(row, 4),
+            'nominal_kotor': _integer(row, 5),
+            'persen_admin': _decimal(row, 6),
+            'potongan_admin': _integer(row, 7),
+            'total_bersih': _integer(row, 8),
+            'status': _cell(row, 9, 'AKTIF'),
+            'catatan': _cell(row, 10),
+            'tanggal_waktu': _cell(row, 11),
+            'source_device': _cell(row, 12, 'Android'),
+            'rincian_sampah': _cell(row, 17),
+            if (_cell(row, 18).isNotEmpty) 'saldo_sebelum': _integer(row, 18),
+            if (_cell(row, 19).isNotEmpty) 'saldo_sesudah': _integer(row, 19),
+          },
+          where: "id=? AND sync_status='SYNCED'",
+          whereArgs: [id]);
     }
 
     final feeCursor = await _cursor('RiwayatAdminFee');

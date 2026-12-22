@@ -49,71 +49,99 @@ Future<void> details(BuildContext context, Store store,
       context: context,
       showDragHandle: true,
       isScrollControlled: true,
-      builder: (sheet) => Padding(
-          padding: const EdgeInsets.fromLTRB(20, 4, 20, 24),
-          child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text('Detail ${deposit ? 'Setoran' : 'Penarikan'}',
-                    style: const TextStyle(
-                        fontSize: 20, fontWeight: FontWeight.w800, color: ink)),
-                line('Nasabah', row['nasabah_nama'].toString()),
-                line('Nominal kotor', rupiah(row['nominal_kotor'] as num)),
-                if (deposit)
-                  line('Potongan admin',
-                      '- ${rupiah(row['potongan_admin'] as num)}'),
-                line(deposit ? 'Masuk saldo bersih' : 'Nominal tarik',
-                    rupiah(row['total_bersih'] as num),
-                    color: teal, bold: true),
-                line('Saldo sebelum transaksi',
-                    rupiah(row['saldo_sebelum'] as num)),
-                line('Saldo sesudah transaksi',
-                    rupiah(row['saldo_sesudah'] as num)),
-                line('Status sync',
-                    (row['sync_status'] ?? 'PENDING').toString()),
-                line('Perangkat penginput',
-                    (row['source_device'] ?? 'Android').toString()),
-                if (deposit && row['status'] == 'AKTIF')
-                  Padding(
-                      padding: const EdgeInsets.only(top: 12),
-                      child: SizedBox(
+      builder: (sheet) => SingleChildScrollView(
+          child: Padding(
+              padding: const EdgeInsets.fromLTRB(20, 4, 20, 24),
+              child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text('Detail ${deposit ? 'Setoran' : 'Penarikan'}',
+                        style: const TextStyle(
+                            fontSize: 20,
+                            fontWeight: FontWeight.w800,
+                            color: ink)),
+                    line('Nasabah', row['nasabah_nama'].toString()),
+                    line('Nominal kotor', rupiah(row['nominal_kotor'] as num)),
+                    if (deposit)
+                      ...WasteItem.decode(row['rincian_sampah']).map((item) =>
+                          line('${item.category} • ${item.kg} kg',
+                              '${rupiah(item.price)}/kg')),
+                    if (deposit)
+                      line('Potongan admin',
+                          '- ${rupiah(row['potongan_admin'] as num)}'),
+                    line(deposit ? 'Masuk saldo bersih' : 'Nominal tarik',
+                        rupiah(row['total_bersih'] as num),
+                        color: teal, bold: true),
+                    line('Saldo sebelum transaksi',
+                        rupiah(row['saldo_sebelum'] as num)),
+                    line('Saldo sesudah transaksi',
+                        rupiah(row['saldo_sesudah'] as num)),
+                    line('Status sync',
+                        (row['sync_status'] ?? 'PENDING').toString()),
+                    line('Perangkat penginput',
+                        (row['source_device'] ?? 'Android').toString()),
+                    if (deposit && row['status'] == 'AKTIF')
+                      SizedBox(
                           width: double.infinity,
                           child: OutlinedButton.icon(
-                              style: OutlinedButton.styleFrom(
-                                  foregroundColor: red),
-                              icon: const Icon(Icons.cancel_outlined),
-                              label: const Text('Batalkan Transaksi'),
-                              onPressed: () async {
-                                final ok = await showDialog<bool>(
-                                    context: sheet,
-                                    builder: (c) => AlertDialog(
-                                            title:
-                                                const Text('Batalkan setoran?'),
-                                            content: const Text(
-                                                'Transaksi diberi status BATAL dan tetap tercatat.'),
-                                            actions: [
-                                              TextButton(
-                                                  onPressed: () =>
-                                                      Navigator.pop(c, false),
-                                                  child: const Text('Kembali')),
-                                              FilledButton(
-                                                  onPressed: () =>
-                                                      Navigator.pop(c, true),
-                                                  child: const Text('Batalkan'))
-                                            ]));
-                                if (ok == true) {
-                                  await store
-                                      .cancelDeposit(row['id'] as String);
-                                  if (sheet.mounted) Navigator.pop(sheet);
-                                  changed();
-                                }
-                              }))),
-                if (!deposit)
-                  const Padding(
-                      padding: EdgeInsets.only(top: 12),
-                      child: PermanentNote()),
-              ])));
+                            icon: const Icon(Icons.edit_outlined),
+                            label: const Text('Edit Setoran'),
+                            onPressed: () async {
+                              Navigator.pop(sheet);
+                              await Navigator.of(context).push<bool>(
+                                  MaterialPageRoute(
+                                      builder: (_) => EntryForm(
+                                          store: store,
+                                          type: 'SETOR',
+                                          changed: changed,
+                                          initial: row)));
+                            },
+                          )),
+                    if (deposit && row['status'] == 'AKTIF')
+                      Padding(
+                          padding: const EdgeInsets.only(top: 12),
+                          child: SizedBox(
+                              width: double.infinity,
+                              child: OutlinedButton.icon(
+                                  style: OutlinedButton.styleFrom(
+                                      foregroundColor: red),
+                                  icon: const Icon(Icons.cancel_outlined),
+                                  label: const Text('Batalkan Transaksi'),
+                                  onPressed: () async {
+                                    final ok = await showDialog<bool>(
+                                        context: sheet,
+                                        builder: (c) => AlertDialog(
+                                                title: const Text(
+                                                    'Batalkan setoran?'),
+                                                content: const Text(
+                                                    'Transaksi diberi status BATAL dan tetap tercatat.'),
+                                                actions: [
+                                                  TextButton(
+                                                      onPressed: () =>
+                                                          Navigator.pop(
+                                                              c, false),
+                                                      child: const Text(
+                                                          'Kembali')),
+                                                  FilledButton(
+                                                      onPressed: () =>
+                                                          Navigator.pop(
+                                                              c, true),
+                                                      child: const Text(
+                                                          'Batalkan'))
+                                                ]));
+                                    if (ok == true) {
+                                      await store
+                                          .cancelDeposit(row['id'] as String);
+                                      if (sheet.mounted) Navigator.pop(sheet);
+                                      changed();
+                                    }
+                                  }))),
+                    if (!deposit)
+                      const Padding(
+                          padding: EdgeInsets.only(top: 12),
+                          child: PermanentNote()),
+                  ]))));
 }
 
 Widget chips(
