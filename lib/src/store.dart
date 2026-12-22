@@ -132,7 +132,8 @@ class Store {
       List<WasteItem> items = const [],
       String note = ''}) async {
     final clean = name.trim();
-    if (clean.isEmpty || amount < 1) {
+    final gross = type == 'SETOR' ? WasteItem.total(items) : amount;
+    if (clean.isEmpty || gross < 1) {
       throw Exception('Isi nama dan nominal transaksi.');
     }
     await db.transaction((tx) async {
@@ -159,21 +160,23 @@ class Store {
           (await tx.query('pengaturan', where: 'id=1', limit: 1)).first;
       final setting =
           Fee(frow['mode'] as String, (frow['nilai'] as num).toDouble());
-      if (type == 'TARIK' && amount > before) {
+      if (type == 'TARIK' && gross > before) {
         throw Exception('Saldo tersedia hanya ${rupiah(before)}.');
       }
-      final deduction = type == 'SETOR' ? setting.cut(amount) : 0;
-      final net = type == 'SETOR' ? max(0, amount - deduction) : amount;
+      final deduction = type == 'SETOR' ? min(gross, setting.cut(gross)) : 0;
+      final net = type == 'SETOR' ? max(0, gross - deduction) : gross;
       await tx.insert('transaksi', {
         'id': newId(),
         'tipe': type,
         'nasabah_id': person['id'],
         'nasabah_nama': person['nama'],
-        'jumlah_kg': type == 'SETOR' ? kg : 0,
+        'jumlah_kg': type == 'SETOR'
+            ? items.fold<double>(0, (sum, item) => sum + item.kg)
+            : 0,
         'rincian_sampah': type == 'SETOR'
             ? jsonEncode(items.map((i) => i.toJson()).toList())
             : '',
-        'nominal_kotor': amount,
+        'nominal_kotor': gross,
         'persen_admin':
             type == 'SETOR' && setting.mode == 'PERSEN' ? setting.value : 0,
         'potongan_admin': deduction,
@@ -223,9 +226,10 @@ class Store {
       }
       final person = people.first;
       final percent = (old['persen_admin'] as num).toDouble();
-      final cut = percent > 0
+      final calculatedCut = percent > 0
           ? (amount * percent / 100).round()
           : (old['potongan_admin'] as num).toInt();
+      final cut = min(amount, calculatedCut);
       final net = max(0, amount - cut);
       Future<int> balance(String customer, {String? before}) async {
         final result = await tx.rawQuery('''SELECT COALESCE(SUM(CASE

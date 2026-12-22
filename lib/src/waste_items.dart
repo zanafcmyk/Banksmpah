@@ -27,6 +27,17 @@ class WasteItem {
   final double kg;
   final double price;
 
+  bool get valid =>
+      category.trim().isNotEmpty &&
+      kg.isFinite &&
+      price.isFinite &&
+      kg > 0 &&
+      price > 0 &&
+      (kg * price).isFinite &&
+      kg * price <= 9007199254740991;
+
+  int get subtotal => valid ? (kg * price).round() : 0;
+
   Map<String, Object?> toJson() =>
       {'kategori': category, 'kg': kg, 'harga': price};
 
@@ -47,9 +58,13 @@ class WasteItem {
   }
 
   static int total(List<WasteItem> items) {
-    final sum =
-        items.fold<double>(0, (sum, item) => sum + item.kg * item.price);
-    return sum.isFinite && sum <= 9007199254740991 ? sum.round() : 0;
+    if (items.isEmpty || items.any((item) => !item.valid)) return 0;
+    var sum = 0;
+    for (final item in items) {
+      if (item.subtotal > 9007199254740991 - sum) return 0;
+      sum += item.subtotal;
+    }
+    return sum;
   }
 }
 
@@ -64,8 +79,7 @@ class WasteInput {
 
   double get weight => double.tryParse(kg.text.replaceAll(',', '.')) ?? 0;
   double get unitPrice => double.tryParse(price.text.replaceAll(',', '.')) ?? 0;
-  bool get valid =>
-      weight.isFinite && unitPrice.isFinite && weight > 0 && unitPrice > 0;
+  bool get valid => item.valid;
   WasteItem get item => WasteItem(category, weight, unitPrice);
   void dispose() {
     kg.dispose();

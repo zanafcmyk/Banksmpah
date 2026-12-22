@@ -26,6 +26,12 @@ class _EntryFormState extends State<EntryForm> {
   bool busy = false, loaded = false, loadFailed = false;
   bool get deposit => widget.type == 'SETOR';
   bool get editing => widget.initial != null;
+  Fee get appliedFee {
+    if (!editing) return fee;
+    final percent = (widget.initial!['persen_admin'] as num).toDouble();
+    if (percent > 0) return Fee('PERSEN', percent);
+    return Fee('TUNAI', (widget.initial!['potongan_admin'] as num).toDouble());
+  }
 
   @override
   void initState() {
@@ -96,7 +102,7 @@ class _EntryFormState extends State<EntryForm> {
                 .contains(name.text.toLowerCase()))
             .take(4)
             .toList();
-    final cut = deposit ? fee.cut(gross) : 0;
+    final cut = deposit ? min(gross, appliedFee.cut(gross)) : 0;
     final balance = (selected?['saldo'] as num?)?.round() ?? 0;
     final canSave = loaded &&
         !busy &&
@@ -152,6 +158,7 @@ class _EntryFormState extends State<EntryForm> {
               final index = entry.key;
               final item = entry.value;
               return Card(
+                  key: ValueKey(item),
                   child: Padding(
                       padding: const EdgeInsets.all(12),
                       child: Column(children: [
@@ -160,7 +167,10 @@ class _EntryFormState extends State<EntryForm> {
                               child: DropdownButton<String>(
                                   isExpanded: true,
                                   value: item.category,
-                                  items: wasteCategories
+                                  items: <String>{
+                                    ...wasteCategories,
+                                    item.category
+                                  }
                                       .map((c) => DropdownMenuItem(
                                           value: c, child: Text(c)))
                                       .toList(),
@@ -175,7 +185,9 @@ class _EntryFormState extends State<EntryForm> {
                                 icon: const Icon(Icons.delete_outline),
                                 onPressed: () => setState(() {
                                       items.removeAt(index);
-                                      item.dispose();
+                                      WidgetsBinding.instance
+                                          .addPostFrameCallback(
+                                              (_) => item.dispose());
                                     })),
                         ]),
                         TextField(
@@ -194,10 +206,7 @@ class _EntryFormState extends State<EntryForm> {
                                 labelText: 'Harga per kg (Rp)')),
                         Align(
                             alignment: Alignment.centerRight,
-                            child: Text(rupiah(
-                                (item.weight * item.unitPrice).isFinite
-                                    ? item.weight * item.unitPrice
-                                    : 0))),
+                            child: Text(rupiah(item.item.subtotal))),
                       ])));
             }),
             TextButton.icon(
@@ -212,7 +221,8 @@ class _EntryFormState extends State<EntryForm> {
                       line('Total berat',
                           '${items.fold<double>(0, (sum, i) => sum + (i.weight.isFinite ? i.weight : 0))} kg'),
                       line('Total harga kotor', rupiah(gross)),
-                      line('Potongan Admin (${fee.label})', '- ${rupiah(cut)}'),
+                      line('Potongan Admin (${appliedFee.label})',
+                          '- ${rupiah(cut)}'),
                       line('Masuk saldo nasabah', rupiah(max(0, gross - cut)),
                           color: green, bold: true),
                     ]))),
