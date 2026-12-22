@@ -1,6 +1,8 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:math';
+import 'package:excel/excel.dart' as xlsx;
+import 'package:file_picker/file_picker.dart';
 import 'package:flutter/foundation.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
@@ -21,6 +23,7 @@ part 'src/customers.dart';
 part 'src/history.dart';
 part 'src/settings.dart';
 part 'src/shared_widgets.dart';
+part 'src/excel_transfer.dart';
 
 const googleServerClientId =
     '677573182370-e5qnm6g39jp6n6capslngihi0qcvm5hh.apps.googleusercontent.com';

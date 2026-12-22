@@ -26,7 +26,7 @@ class _SettingsState extends State<Settings> {
   Fee current = const Fee('PERSEN', 2);
   final value = TextEditingController(text: '2'),
       note = TextEditingController();
-  bool busy = false, syncing = false;
+  bool busy = false, syncing = false, transferring = false;
   @override
   void initState() {
     super.initState();
@@ -170,6 +170,24 @@ class _SettingsState extends State<Settings> {
                   subtitle: Text(
                       '${snap.data ?? 0} transaksi/perubahan menunggu sinkronisasi'))),
         ])),
+        const FieldLabel('Impor dan Ekspor Excel'),
+        Card(
+            child: Column(children: [
+          ListTile(
+              leading: const Icon(Icons.file_download_outlined, color: green),
+              title: const Text('Ekspor Excel'),
+              subtitle: const Text(
+                  'Simpan nasabah, transaksi, dan riwayat admin dalam berkas .xlsx.'),
+              onTap: transferring ? null : exportExcel),
+          const Divider(height: 1),
+          ListTile(
+              leading: const Icon(Icons.file_upload_outlined, color: teal),
+              title: const Text('Impor dari Excel'),
+              subtitle: const Text(
+                  'Pilih berkas .xlsx dan periksa isinya sebelum mengimpor.'),
+              onTap: transferring ? null : importExcel),
+          if (transferring) const LinearProgressIndicator(),
+        ])),
         const SizedBox(height: 12),
         SizedBox(
             width: double.infinity,
@@ -178,6 +196,95 @@ class _SettingsState extends State<Settings> {
                 icon: const Icon(Icons.logout),
                 label: const Text('Keluar (Logout)'))),
       ]));
+
+  Future<void> exportExcel() async {
+    setState(() => transferring = true);
+    try {
+      final bytes = await ExcelTransfer.export(widget.store);
+      if (!mounted) return;
+      final date = DateTime.now().toIso8601String().substring(0, 10);
+      final result = await FilePicker.platform.saveFile(
+        dialogTitle: 'Simpan Excel Bank Sampah',
+        fileName: 'Bank-Sampah-$date.xlsx',
+        type: FileType.custom,
+        allowedExtensions: ['xlsx'],
+        bytes: bytes,
+      );
+      if (mounted && (kIsWeb || result != null)) {
+        ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(content: Text('Ekspor Excel selesai.')));
+      }
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context)
+            .showSnackBar(SnackBar(content: Text('Ekspor gagal: $e')));
+      }
+    } finally {
+      if (mounted) setState(() => transferring = false);
+    }
+  }
+
+  Future<void> importExcel() async {
+    setState(() => transferring = true);
+    try {
+      final picked = await FilePicker.platform.pickFiles(
+          type: FileType.custom, allowedExtensions: ['xlsx'], withData: true);
+      if (picked == null || !mounted) return;
+      final bytes = picked.files.single.bytes;
+      if (bytes == null || bytes.length > 20 * 1024 * 1024) {
+        throw const FormatException(
+            'Berkas harus tersedia dan maksimal 20 MB.');
+      }
+      final plan = ExcelImportPlan.read(bytes);
+      final confirmed = await showDialog<bool>(
+        context: context,
+        builder: (dialog) => AlertDialog(
+          title: const Text('Pratinjau impor'),
+          content: SingleChildScrollView(
+            child:
+                Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              Text('Nasabah terbaca · ${plan.customers.length}'),
+              Text('Transaksi terbaca · ${plan.transactions.length}'),
+              Text('Riwayat admin terbaca · ${plan.fees.length}'),
+              const SizedBox(height: 12),
+              const Text(
+                  'Data dengan ID yang sudah ada akan dilewati. Data lama tidak ditimpa.'),
+              if (plan.errors.isNotEmpty) ...[
+                const SizedBox(height: 12),
+                Text(
+                    '${plan.errors.length} baris tidak valid dan akan dilewati.',
+                    style: const TextStyle(color: red)),
+                ...plan.errors.take(5).map((e) => Text(e)),
+              ],
+            ]),
+          ),
+          actions: [
+            TextButton(
+                onPressed: () => Navigator.pop(dialog, false),
+                child: const Text('Batal')),
+            FilledButton(
+                onPressed: () => Navigator.pop(dialog, true),
+                child: const Text('Impor')),
+          ],
+        ),
+      );
+      if (confirmed != true || !mounted) return;
+      final result = await widget.store.importExcel(plan);
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+          content: Text(
+              'Diimpor · ${result['nasabah']} nasabah, ${result['transaksi']} transaksi, ${result['admin']} riwayat admin.')));
+      widget.changed();
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context)
+            .showSnackBar(SnackBar(content: Text('Impor gagal: $e')));
+      }
+    } finally {
+      if (mounted) setState(() => transferring = false);
+    }
+  }
+
   Future<void> save() async {
     final n = double.tryParse(value.text.replaceAll(',', '.'));
     if (n == null || !n.isFinite) {
