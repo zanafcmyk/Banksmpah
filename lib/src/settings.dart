@@ -212,11 +212,11 @@ class _SettingsState extends State<Settings> {
       final bytes = await ExcelTransfer.export(widget.store);
       if (!mounted) return;
       final date = DateTime.now().toIso8601String().substring(0, 10);
-      final result = await FilePicker.platform.saveFile(
+      final result = await FilePicker.saveFile(
         dialogTitle: 'Simpan Excel Bank Sampah',
         fileName: 'Bank-Sampah-Bersih-$date.xlsx',
-        type: FileType.custom,
-        allowedExtensions: ['xlsx'],
+        mimeType:
+            'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
         bytes: bytes,
       );
       if (mounted && (kIsWeb || result != null)) {
@@ -279,11 +279,16 @@ class _SettingsState extends State<Settings> {
   Future<void> importExcel() async {
     setState(() => transferring = true);
     try {
-      final picked = await FilePicker.platform.pickFiles(
-          type: FileType.custom, allowedExtensions: ['xlsx'], withData: true);
+      final picked = await FilePicker.pickFile(
+          type: FileType.custom, allowedExtensions: ['xlsx']);
       if (picked == null || !mounted) return;
-      final bytes = picked.files.single.bytes;
-      if (bytes == null || bytes.length > 20 * 1024 * 1024) {
+      final length = await picked.length();
+      if (length != null && length > 20 * 1024 * 1024) {
+        throw const FormatException('Berkas maksimal 20 MB.');
+      }
+      final bytes = await picked.readAsBytes();
+      if (!mounted) return;
+      if (bytes.length > 20 * 1024 * 1024) {
         throw const FormatException(
             'Berkas harus tersedia dan maksimal 20 MB.');
       }
