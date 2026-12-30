@@ -175,10 +175,19 @@ class _SettingsState extends State<Settings> {
             child: Column(children: [
           ListTile(
               leading: const Icon(Icons.file_download_outlined, color: green),
-              title: const Text('Ekspor Excel'),
+              title: const Text('Ekspor Excel Bersih'),
               subtitle: const Text(
-                  'Simpan nasabah, transaksi, dan riwayat admin dalam berkas .xlsx.'),
+                  'Unduh .xlsx tanpa kolom ID sinkronisasi, dengan tanggal terbaca.'),
               onTap: transferring ? null : exportExcel),
+          const Divider(height: 1),
+          ListTile(
+              leading: const Icon(Icons.cloud_upload_outlined, color: teal),
+              title: const Text('Simpan Excel Bersih ke Drive'),
+              subtitle: const Text(
+                  'Buat salinan .xlsx yang siap diunduh dari Google Drive.'),
+              onTap: transferring || widget.sheets == null
+                  ? null
+                  : exportExcelToDrive),
           const Divider(height: 1),
           ListTile(
               leading: const Icon(Icons.file_upload_outlined, color: teal),
@@ -205,7 +214,7 @@ class _SettingsState extends State<Settings> {
       final date = DateTime.now().toIso8601String().substring(0, 10);
       final result = await FilePicker.platform.saveFile(
         dialogTitle: 'Simpan Excel Bank Sampah',
-        fileName: 'Bank-Sampah-$date.xlsx',
+        fileName: 'Bank-Sampah-Bersih-$date.xlsx',
         type: FileType.custom,
         allowedExtensions: ['xlsx'],
         bytes: bytes,
@@ -218,6 +227,49 @@ class _SettingsState extends State<Settings> {
       if (mounted) {
         ScaffoldMessenger.of(context)
             .showSnackBar(SnackBar(content: Text('Ekspor gagal: $e')));
+      }
+    } finally {
+      if (mounted) setState(() => transferring = false);
+    }
+  }
+
+  Future<void> exportExcelToDrive() async {
+    final sheets = widget.sheets;
+    if (sheets == null) return;
+    setState(() => transferring = true);
+    try {
+      final bytes = await ExcelTransfer.export(widget.store);
+      final stamp = DateTime.now()
+          .toIso8601String()
+          .split('.')
+          .first
+          .replaceAll(':', '-');
+      final link =
+          await sheets.saveExcelCopy('Bank-Sampah-Bersih-$stamp.xlsx', bytes);
+      if (!mounted) return;
+      await showDialog<void>(
+        context: context,
+        builder: (dialog) => AlertDialog(
+          title: const Text('Excel bersih tersimpan di Drive'),
+          content: SelectableText(link),
+          actions: [
+            TextButton(
+                onPressed: () => Navigator.pop(dialog),
+                child: const Text('Tutup')),
+            FilledButton(
+              onPressed: () async {
+                await Clipboard.setData(ClipboardData(text: link));
+                if (dialog.mounted) Navigator.pop(dialog);
+              },
+              child: const Text('Salin link'),
+            ),
+          ],
+        ),
+      );
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(content: Text('Penyimpanan ke Drive gagal: $e')));
       }
     } finally {
       if (mounted) setState(() => transferring = false);

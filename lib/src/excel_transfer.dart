@@ -30,6 +30,27 @@ class ExcelImportPlan {
 
   static String? _date(Object? value) {
     if (value is DateTime) return value.toIso8601String();
+    if (value is String) {
+      final match =
+          RegExp(r'^(\d{2})/(\d{2})/(\d{4})(?: (\d{2}):(\d{2}):(\d{2}))?$')
+              .firstMatch(value.trim());
+      if (match != null) {
+        final day = int.parse(match.group(1)!);
+        final month = int.parse(match.group(2)!);
+        final year = int.parse(match.group(3)!);
+        final date = DateTime(
+            year,
+            month,
+            day,
+            int.parse(match.group(4) ?? '0'),
+            int.parse(match.group(5) ?? '0'),
+            int.parse(match.group(6) ?? '0'));
+        if (date.year == year && date.month == month && date.day == day) {
+          return date.toIso8601String();
+        }
+        return null;
+      }
+    }
     return GoogleSheetsSync.dateText(value);
   }
 
@@ -185,9 +206,18 @@ class ExcelImportPlan {
 }
 
 class ExcelTransfer {
+  static String _displayDate(DateTime date) {
+    final local = date.isUtc ? date.toLocal() : date;
+    String two(int n) => n.toString().padLeft(2, '0');
+    return '${two(local.day)}/${two(local.month)}/${local.year} '
+        '${two(local.hour)}:${two(local.minute)}:${two(local.second)}';
+  }
+
   static xlsx.CellValue? _cell(Object? value) {
     if (value == null) return null;
-    if (value is DateTime) return xlsx.DateTimeCellValue.fromDateTime(value);
+    // Store the display date as text so Excel always shows the requested
+    // format, even when its regional settings differ.
+    if (value is DateTime) return xlsx.TextCellValue(_displayDate(value));
     if (value is int) return xlsx.IntCellValue(value);
     if (value is num) return xlsx.DoubleCellValue(value.toDouble());
     return xlsx.TextCellValue(value.toString());
@@ -217,15 +247,7 @@ class ExcelTransfer {
       for (final row in rows) {
         sheet.appendRow(row.map(_cell).toList());
         for (var column = 0; column < row.length; column++) {
-          if (row[column] is DateTime) {
-            sheet
-                    .cell(xlsx.CellIndex.indexByColumnRow(
-                        columnIndex: column, rowIndex: rowIndex))
-                    .cellStyle =
-                xlsx.CellStyle(
-                    numberFormat: xlsx.NumFormat.custom(
-                        formatCode: 'dd/mm/yyyy hh:mm:ss'));
-          } else if (row[column] is num) {
+          if (row[column] is num) {
             final label = headers[column];
             final money = label.startsWith('Total ') ||
                 label.startsWith('Saldo ') ||
@@ -368,7 +390,32 @@ class ExcelTransfer {
     ]);
     final bytes = workbook.encode();
     if (bytes == null) throw Exception('Gagal membuat berkas Excel.');
-    return Uint8List.fromList(bytes);
+    final result = Uint8List.fromList(bytes);
+    final check = xlsx.Excel.decodeBytes(result);
+    const dateColumns = {
+      'Nasabah': [2, 3],
+      'Transaksi': [11],
+      'Riwayat Biaya Admin': [6],
+    };
+    for (final entry in check.tables.entries) {
+      final rows = entry.value.rows;
+      if (rows.isEmpty) continue;
+      for (final cell in rows.first) {
+        final header = (cell?.value?.toString() ?? '').toLowerCase();
+        if (header.contains('sync_id') || header.contains('sinkronisasi')) {
+          throw Exception('Kolom internal ditemukan pada hasil Excel.');
+        }
+      }
+      for (final row in rows.skip(1)) {
+        for (final column in dateColumns[entry.key] ?? const <int>[]) {
+          final value = column < row.length ? row[column]?.value : null;
+          if (value != null && value is! xlsx.TextCellValue) {
+            throw Exception('Format tanggal Excel tidak sesuai.');
+          }
+        }
+      }
+    }
+    return result;
   }
 }
 

@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:typed_data';
 
 import 'package:http/http.dart' as http;
 
@@ -962,6 +963,32 @@ class GoogleSheetsSync {
     await _decode(await _client.put(uri,
         headers: _headers,
         body: jsonEncode({'majorDimension': 'ROWS', 'values': rows})));
+  }
+
+  Future<String> saveExcelCopy(String name, Uint8List bytes) async {
+    const mime =
+        'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
+    final boundary = 'bank_sampah_${DateTime.now().microsecondsSinceEpoch}';
+    final body = BytesBuilder()
+      ..add(utf8.encode('--$boundary\r\n'
+          'Content-Type: application/json; charset=UTF-8\r\n\r\n'
+          '${jsonEncode({'name': name, 'mimeType': mime})}\r\n'
+          '--$boundary\r\nContent-Type: $mime\r\n\r\n'))
+      ..add(bytes)
+      ..add(utf8.encode('\r\n--$boundary--\r\n'));
+    final result = await _decode(await _client.post(
+      Uri.https('www.googleapis.com', '/upload/drive/v3/files', {
+        'uploadType': 'multipart',
+        'fields': 'id,webViewLink',
+      }),
+      headers: {
+        ..._headers,
+        'Content-Type': 'multipart/related; boundary=$boundary',
+      },
+      body: body.takeBytes(),
+    ));
+    return result['webViewLink'] as String? ??
+        'https://drive.google.com/file/d/${result['id']}/view';
   }
 
   void close() => _client.close();
