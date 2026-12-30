@@ -48,7 +48,7 @@ class GoogleSheetsSync {
     'Disinkronkan Pada',
     '_sync_id',
     '_nasabah_sync_id',
-    'Kategori Sampah',
+    'Rincian Sampah',
     'Rincian Sampah dan Harga per Kg',
     'Saldo Sebelum',
     'Saldo Sesudah'
@@ -67,6 +67,52 @@ class GoogleSheetsSync {
   ];
   static String formatId(Object? id) =>
       (int.tryParse(id?.toString() ?? '') ?? 0).toString().padLeft(3, '0');
+
+  static String? dateText(Object? value) {
+    if (value == null) return null;
+    final serial = value is num ? value : double.tryParse(value.toString());
+    if (serial != null && serial >= 1 && serial < 2958466) {
+      final date = DateTime.utc(1899, 12, 30)
+          .add(Duration(milliseconds: (serial * 86400000).round()));
+      return DateTime(date.year, date.month, date.day, date.hour, date.minute,
+              date.second, date.millisecond, date.microsecond)
+          .toIso8601String();
+    }
+    return DateTime.tryParse(value.toString())?.toIso8601String();
+  }
+
+  static Object? dateSerial(Object? value) {
+    final text = dateText(value);
+    if (text == null) return value;
+    var date = DateTime.parse(text);
+    if (date.isUtc) date = date.toLocal();
+    final wallTime = DateTime.utc(date.year, date.month, date.day, date.hour,
+        date.minute, date.second, date.millisecond, date.microsecond);
+    return wallTime.difference(DateTime.utc(1899, 12, 30)).inMicroseconds /
+        86400000000;
+  }
+
+  static String wasteDetails(Object? value) {
+    if (value is! String || value.isEmpty) return '';
+    try {
+      final rows = jsonDecode(value) as List<dynamic>;
+      String number(num n) {
+        final text = n.toStringAsFixed(3).replaceFirst(RegExp(r'\.?0+$'), '');
+        final parts = text.split('.');
+        final whole =
+            parts.first.replaceAll(RegExp(r'\B(?=(\d{3})+(?!\d))'), '.');
+        return parts.length == 1 ? whole : '$whole,${parts[1]}';
+      }
+
+      return rows.map((row) {
+        final kg = row['kg'] as num;
+        final price = row['harga'] as num;
+        return '${row['kategori']}: ${number(kg)} kg × Rp ${number(price)}/kg';
+      }).join(' • ');
+    } catch (_) {
+      return '';
+    }
+  }
 
   Map<String, String> get _headers => {
         'Authorization': 'Bearer $accessToken',
@@ -266,7 +312,52 @@ class GoogleSheetsSync {
       await _writeLocalizedHeaders(id);
       await _formatAndHideTechnicalColumns(id);
     }
+    await _tidyExistingTables(id);
     await _ensureAlphabeticalViews(id);
+  }
+
+  Future<void> _tidyExistingTables(String id) async {
+    final updates = <Map<String, Object?>>[];
+    void dateUpdate(String title, int row, String column, Object? value) {
+      if (value is! String || dateText(value) == null) return;
+      updates.add({
+        'range': "'$title'!$column$row",
+        'values': [
+          [dateSerial(value)]
+        ],
+      });
+    }
+
+    final customers = await values(id, 'Nasabah!A2:H');
+    for (var i = 0; i < customers.length; i++) {
+      final row = customers[i];
+      if (row.length > 2) dateUpdate('Nasabah', i + 2, 'C', row[2]);
+      if (row.length > 3) dateUpdate('Nasabah', i + 2, 'D', row[3]);
+    }
+    final transactions = await values(id, 'Transaksi!A2:T');
+    for (var i = 0; i < transactions.length; i++) {
+      final row = transactions[i];
+      if (row.length > 11) dateUpdate('Transaksi', i + 2, 'L', row[11]);
+      if (row.length > 13) dateUpdate('Transaksi', i + 2, 'N', row[13]);
+      if (row.length > 17) {
+        final details = wasteDetails(row[17]);
+        if (details.isNotEmpty && (row.length <= 16 || row[16] != details)) {
+          updates.add({
+            'range': 'Transaksi!Q${i + 2}',
+            'values': [
+              [details]
+            ],
+          });
+        }
+      }
+    }
+    final fees = await values(id, "'$feeSheet'!A2:J");
+    for (var i = 0; i < fees.length; i++) {
+      final row = fees[i];
+      if (row.length > 6) dateUpdate(feeSheet, i + 2, 'G', row[6]);
+      if (row.length > 8) dateUpdate(feeSheet, i + 2, 'I', row[8]);
+    }
+    await batchUpdateValues(id, updates);
   }
 
   Future<void> _ensureAlphabeticalViews(String id) async {
@@ -309,16 +400,36 @@ class GoogleSheetsSync {
     }
     final headers = <List<String>>[
       customerHeaders.take(7).toList(),
-      [...transactionHeaders.take(14), ...transactionHeaders.skip(16)],
+      [
+        ...transactionHeaders.take(13),
+        transactionHeaders[16],
+        ...transactionHeaders.skip(18),
+      ],
     ];
     const formulas = [
       '=IFERROR(SORT(FILTER(Nasabah!A2:G,Nasabah!B2:B<>""),2,TRUE),"")',
-      '=IFERROR(CHOOSECOLS(SORT(FILTER(Transaksi!A2:T,Transaksi!D2:D<>""),4,TRUE),1,2,3,4,5,6,7,8,9,10,11,12,13,14,17,18,19,20),"")',
+      '=IFERROR(CHOOSECOLS(SORT(FILTER(Transaksi!A2:T,Transaksi!D2:D<>""),4,TRUE),1,2,3,4,5,6,7,8,9,10,11,12,13,17,19,20),"")',
     ];
     for (var i = 0; i < titles.length; i++) {
       final title = titles[i];
       // Preserve any existing contents in a user-created sheet of the same name.
-      if ((await values(id, "'$title'!A1:A1")).isNotEmpty) continue;
+      if ((await values(id, "'$title'!A1:A1")).isNotEmpty) {
+        if (i == 1) {
+          final oldHeaders = await values(id, "'$title'!O1:R1");
+          if (oldHeaders.isNotEmpty &&
+              oldHeaders.first.contains('Rincian Sampah dan Harga per Kg')) {
+            await update(
+                id,
+                "'$title'!A1",
+                [
+                  headers[i],
+                  [formulas[i]]
+                ],
+                valueInputOption: 'USER_ENTERED');
+          }
+        }
+        continue;
+      }
       await update(
           id,
           "'$title'!A1",
@@ -380,6 +491,35 @@ class GoogleSheetsSync {
             ]
           })));
     }
+    await _decode(await _client.post(endpoint,
+        headers: _headers,
+        body: jsonEncode({
+          'requests': [
+            for (final (title, start, end) in [
+              (titles[0], 2, 4),
+              (titles[1], 11, 12)
+            ])
+              {
+                'repeatCell': {
+                  'range': {
+                    'sheetId': sheetIds[title],
+                    'startRowIndex': 1,
+                    'startColumnIndex': start,
+                    'endColumnIndex': end,
+                  },
+                  'cell': {
+                    'userEnteredFormat': {
+                      'numberFormat': {
+                        'type': 'DATE_TIME',
+                        'pattern': 'dd/mm/yyyy hh:mm:ss'
+                      }
+                    }
+                  },
+                  'fields': 'userEnteredFormat.numberFormat',
+                }
+              }
+          ]
+        })));
   }
 
   Future<void> _writeInitialHeaders(String id) async {
@@ -625,8 +765,9 @@ class GoogleSheetsSync {
     }
     final columns = <(String, int, int)>[
       ('Nasabah', 7, 8),
-      ('Transaksi', 14, 16),
-      (feeSheet, 9, 10),
+      ('Transaksi', 13, 16),
+      ('Transaksi', 17, 18),
+      (feeSheet, 8, 10),
     ];
     final requests = <Map<String, Object?>>[];
     for (final (title, start, end) in columns) {
@@ -668,14 +809,100 @@ class GoogleSheetsSync {
     }
 
     formatColumn('Nasabah', 0, 1, 'TEXT', '@');
-    formatColumn('Nasabah', 2, 4, 'DATE_TIME', 'yyyy-mm-dd hh:mm:ss');
+    formatColumn('Nasabah', 2, 4, 'DATE_TIME', 'dd/mm/yyyy hh:mm:ss');
+    formatColumn('Nasabah', 4, 7, 'CURRENCY', '"Rp" #,##0');
     formatColumn('Transaksi', 0, 1, 'TEXT', '@');
     formatColumn('Transaksi', 2, 3, 'TEXT', '@');
-    formatColumn('Transaksi', 11, 12, 'DATE_TIME', 'yyyy-mm-dd hh:mm:ss');
-    formatColumn('Transaksi', 13, 14, 'DATE_TIME', 'yyyy-mm-dd hh:mm:ss');
+    formatColumn('Transaksi', 5, 6, 'CURRENCY', '"Rp" #,##0');
+    formatColumn('Transaksi', 7, 9, 'CURRENCY', '"Rp" #,##0');
+    formatColumn('Transaksi', 18, 20, 'CURRENCY', '"Rp" #,##0');
+    formatColumn('Transaksi', 11, 12, 'DATE_TIME', 'dd/mm/yyyy hh:mm:ss');
+    formatColumn('Transaksi', 13, 14, 'DATE_TIME', 'dd/mm/yyyy hh:mm:ss');
     formatColumn(feeSheet, 0, 1, 'TEXT', '@');
-    formatColumn(feeSheet, 6, 7, 'DATE_TIME', 'yyyy-mm-dd hh:mm:ss');
-    formatColumn(feeSheet, 8, 9, 'DATE_TIME', 'yyyy-mm-dd hh:mm:ss');
+    formatColumn(feeSheet, 6, 7, 'DATE_TIME', 'dd/mm/yyyy hh:mm:ss');
+    formatColumn(feeSheet, 8, 9, 'DATE_TIME', 'dd/mm/yyyy hh:mm:ss');
+    for (final (title, count) in [
+      ('Nasabah', 8),
+      ('Transaksi', 20),
+      (feeSheet, 10)
+    ]) {
+      final sheetId = sheetIds[title];
+      if (sheetId == null) continue;
+      requests.addAll([
+        {
+          'updateSheetProperties': {
+            'properties': {
+              'sheetId': sheetId,
+              'gridProperties': {'frozenRowCount': 1}
+            },
+            'fields': 'gridProperties.frozenRowCount',
+          }
+        },
+        {
+          'repeatCell': {
+            'range': {
+              'sheetId': sheetId,
+              'startRowIndex': 0,
+              'endRowIndex': 1,
+              'startColumnIndex': 0,
+              'endColumnIndex': count
+            },
+            'cell': {
+              'userEnteredFormat': {
+                'backgroundColor': {'red': 0.02, 'green': 0.47, 'blue': 0.34},
+                'textFormat': {
+                  'bold': true,
+                  'foregroundColor': {'red': 1, 'green': 1, 'blue': 1}
+                },
+                'wrapStrategy': 'WRAP',
+              }
+            },
+            'fields': 'userEnteredFormat',
+          }
+        },
+        {
+          'updateDimensionProperties': {
+            'range': {
+              'sheetId': sheetId,
+              'dimension': 'COLUMNS',
+              'startIndex': 0,
+              'endIndex': count
+            },
+            'properties': {'pixelSize': 160},
+            'fields': 'pixelSize',
+          }
+        },
+      ]);
+    }
+    final transactionId = sheetIds['Transaksi'];
+    if (transactionId != null) {
+      requests.add({
+        'updateDimensionProperties': {
+          'range': {
+            'sheetId': transactionId,
+            'dimension': 'COLUMNS',
+            'startIndex': 16,
+            'endIndex': 17
+          },
+          'properties': {'pixelSize': 360},
+          'fields': 'pixelSize',
+        }
+      });
+      requests.add({
+        'repeatCell': {
+          'range': {
+            'sheetId': transactionId,
+            'startRowIndex': 1,
+            'startColumnIndex': 16,
+            'endColumnIndex': 17
+          },
+          'cell': {
+            'userEnteredFormat': {'wrapStrategy': 'WRAP'}
+          },
+          'fields': 'userEnteredFormat.wrapStrategy',
+        }
+      });
+    }
     if (requests.isNotEmpty) {
       await _decode(await _client.post(
           Uri.https(

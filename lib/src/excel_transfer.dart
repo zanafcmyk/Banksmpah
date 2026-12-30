@@ -30,17 +30,34 @@ class ExcelImportPlan {
 
   static String? _date(Object? value) {
     if (value is DateTime) return value.toIso8601String();
-    if (value is num && value >= 1 && value < 2958466) {
-      return DateTime(1899, 12, 30)
-          .add(Duration(milliseconds: (value * 86400000).round()))
-          .toIso8601String();
-    }
-    return DateTime.tryParse((value ?? '').toString())?.toIso8601String();
+    return GoogleSheetsSync.dateText(value);
   }
 
   static ExcelImportPlan read(Uint8List bytes) {
     final workbook = xlsx.Excel.decodeBytes(bytes);
     final plan = ExcelImportPlan();
+    final details = <String, List<WasteItem>>{};
+    for (final entry in workbook.tables.entries) {
+      if (_key(entry.key) != 'rinciansampah' || entry.value.rows.isEmpty) {
+        continue;
+      }
+      final rows = entry.value.rows;
+      final headers = rows.first.map((c) => _key(_value(c))).toList();
+      for (final row in rows.skip(1)) {
+        Object? field(String name) {
+          final index = headers.indexOf(_key(name));
+          return index >= 0 && index < row.length ? _value(row[index]) : null;
+        }
+
+        final number = (field('ID Transaksi') ?? '').toString().trim();
+        final category = (field('Kategori Sampah') ?? '').toString().trim();
+        final kg = _number(field('Berat (kg)'));
+        final price = _number(field('Harga per Kg'));
+        if (number.isEmpty || kg == null || price == null) continue;
+        final item = WasteItem(category, kg, price);
+        if (item.valid) (details[number] ??= []).add(item);
+      }
+    }
     for (final entry in workbook.tables.entries) {
       final title = _key(entry.key);
       if (!{'nasabah', 'transaksi', 'riwayatbiayaadmin'}.contains(title)) {
@@ -119,7 +136,10 @@ class ExcelImportPlan {
               'device': text(['Perangkat Sumber']).isEmpty
                   ? 'Excel'
                   : text(['Perangkat Sumber']),
-              'items': text(['Rincian Sampah dan Harga per Kg']),
+              'items': details[text(['ID'])] == null
+                  ? text(['Rincian Sampah dan Harga per Kg'])
+                  : jsonEncode(
+                      details[text(['ID'])]!.map((i) => i.toJson()).toList()),
               'before': _number(field(['Saldo Sebelum']))?.round(),
               'after': _number(field(['Saldo Sesudah']))?.round(),
             });
@@ -167,6 +187,7 @@ class ExcelImportPlan {
 class ExcelTransfer {
   static xlsx.CellValue? _cell(Object? value) {
     if (value == null) return null;
+    if (value is DateTime) return xlsx.DateTimeCellValue.fromDateTime(value);
     if (value is int) return xlsx.IntCellValue(value);
     if (value is num) return xlsx.DoubleCellValue(value.toDouble());
     return xlsx.TextCellValue(value.toString());
@@ -176,19 +197,54 @@ class ExcelTransfer {
     final customers = await store.customers();
     final customerRows =
         await store.db.query('nasabah', orderBy: 'nama COLLATE NOCASE');
-    final transactions =
-        await store.db.query('transaksi', orderBy: 'tanggal_waktu, id');
+    final transactions = await store.db.query('transaksi',
+        orderBy: 'nasabah_nama COLLATE NOCASE, tanggal_waktu, id');
     final fees =
         await store.db.query('riwayat_admin', orderBy: 'diubah_pada, id');
     final workbook = xlsx.Excel.createExcel();
     workbook.rename('Sheet1', 'Nasabah');
     final numbers = <String, String>{};
+    DateTime? date(Object? value) {
+      final text = GoogleSheetsSync.dateText(value);
+      return text == null ? null : DateTime.parse(text);
+    }
+
     void addSheet(
         String title, List<String> headers, Iterable<List<Object?>> rows) {
       final sheet = workbook[title];
       sheet.appendRow(headers.map(_cell).toList());
+      var rowIndex = 1;
       for (final row in rows) {
         sheet.appendRow(row.map(_cell).toList());
+        for (var column = 0; column < row.length; column++) {
+          if (row[column] is DateTime) {
+            sheet
+                    .cell(xlsx.CellIndex.indexByColumnRow(
+                        columnIndex: column, rowIndex: rowIndex))
+                    .cellStyle =
+                xlsx.CellStyle(
+                    numberFormat: xlsx.NumFormat.custom(
+                        formatCode: 'dd/mm/yyyy hh:mm:ss'));
+          } else if (row[column] is num) {
+            final label = headers[column];
+            final money = label.startsWith('Total ') ||
+                label.startsWith('Saldo ') ||
+                label.startsWith('Nominal ') ||
+                label.startsWith('Potongan ') ||
+                label == 'Harga per Kg' ||
+                label == 'Subtotal';
+            if (money) {
+              sheet
+                      .cell(xlsx.CellIndex.indexByColumnRow(
+                          columnIndex: column, rowIndex: rowIndex))
+                      .cellStyle =
+                  xlsx.CellStyle(
+                      numberFormat:
+                          xlsx.NumFormat.custom(formatCode: '"Rp" #,##0'));
+            }
+          }
+        }
+        rowIndex++;
       }
       for (var i = 0; i < headers.length; i++) {
         sheet
@@ -212,16 +268,43 @@ class ExcelTransfer {
       people.add([
         number,
         c['nama'],
-        c['created_at'],
-        c['created_at'],
+        date(c['created_at']),
+        date(c['created_at']),
         totals['setor'],
         totals['tarik'],
         totals['saldo'],
-        c['id']
       ]);
     }
-    addSheet('Nasabah', GoogleSheetsSync.customerHeaders, people);
-    addSheet('Transaksi', GoogleSheetsSync.transactionHeaders, [
+    addSheet(
+        'Nasabah',
+        const [
+          'ID',
+          'Nama Nasabah',
+          'Dibuat Pada',
+          'Diperbarui Pada',
+          'Total Setoran',
+          'Total Penarikan',
+          'Saldo Saat Ini',
+        ],
+        people);
+    addSheet('Transaksi', const [
+      'ID',
+      'Jenis Transaksi',
+      'ID Nasabah',
+      'Nama Nasabah',
+      'Berat (kg)',
+      'Nominal Kotor',
+      'Persentase Admin',
+      'Potongan Admin',
+      'Total Bersih',
+      'Status',
+      'Catatan',
+      'Tanggal dan Waktu',
+      'Perangkat Sumber',
+      'Kategori Sampah',
+      'Saldo Sebelum',
+      'Saldo Sesudah',
+    ], [
       for (var i = 0; i < transactions.length; i++)
         [
           GoogleSheetsSync.formatId(i + 1),
@@ -235,20 +318,42 @@ class ExcelTransfer {
           transactions[i]['total_bersih'],
           transactions[i]['status'],
           transactions[i]['catatan'],
-          transactions[i]['tanggal_waktu'],
+          date(transactions[i]['tanggal_waktu']),
           transactions[i]['source_device'],
-          transactions[i]['synced_at'],
-          transactions[i]['id'],
-          transactions[i]['nasabah_id'],
           WasteItem.decode(transactions[i]['rincian_sampah'])
               .map((i) => i.category)
               .join(', '),
-          transactions[i]['rincian_sampah'],
           transactions[i]['saldo_sebelum'],
           transactions[i]['saldo_sesudah'],
         ]
     ]);
-    addSheet('Riwayat Biaya Admin', GoogleSheetsSync.feeHeaders, [
+    addSheet('Rincian Sampah', const [
+      'ID Transaksi',
+      'Kategori Sampah',
+      'Berat (kg)',
+      'Harga per Kg',
+      'Subtotal',
+    ], [
+      for (var i = 0; i < transactions.length; i++)
+        for (final item in WasteItem.decode(transactions[i]['rincian_sampah']))
+          [
+            GoogleSheetsSync.formatId(i + 1),
+            item.category,
+            item.kg,
+            item.price,
+            item.subtotal
+          ],
+    ]);
+    addSheet('Riwayat Biaya Admin', const [
+      'ID',
+      'Mode Sebelumnya',
+      'Nilai Sebelumnya',
+      'Mode Baru',
+      'Nilai Baru',
+      'Catatan',
+      'Diubah Pada',
+      'Perangkat Sumber',
+    ], [
       for (var i = 0; i < fees.length; i++)
         [
           GoogleSheetsSync.formatId(i + 1),
@@ -257,10 +362,8 @@ class ExcelTransfer {
           fees[i]['mode'],
           fees[i]['nilai_baru'],
           fees[i]['catatan'],
-          fees[i]['diubah_pada'],
+          date(fees[i]['diubah_pada']),
           'Excel',
-          null,
-          fees[i]['id']
         ]
     ]);
     final bytes = workbook.encode();
@@ -330,8 +433,8 @@ extension ExcelStore on Store {
           if (ref.isEmpty) {
             final duplicate = await tx.query('transaksi',
                 where:
-                    'nasabah_id=? AND tipe=? AND tanggal_waktu=? AND nominal_kotor=?',
-                whereArgs: [id, type, date, gross],
+                    'nasabah_id=? AND tipe=? AND substr(tanggal_waktu,1,19)=? AND nominal_kotor=?',
+                whereArgs: [id, type, date.substring(0, 19), gross],
                 limit: 1);
             if (duplicate.isNotEmpty) continue;
           }
@@ -376,10 +479,14 @@ extension ExcelStore on Store {
           final ref = row['ref'] as String;
           final duplicate = await tx.query('riwayat_admin',
               where: ref.isEmpty
-                  ? 'diubah_pada=? AND mode=? AND nilai_baru=?'
+                  ? 'substr(diubah_pada,1,19)=? AND mode=? AND nilai_baru=?'
                   : 'id=?',
               whereArgs: ref.isEmpty
-                  ? [row['date'], row['mode'], row['value']]
+                  ? [
+                      (row['date'] as String).substring(0, 19),
+                      row['mode'],
+                      row['value']
+                    ]
                   : [ref],
               limit: 1);
           if (duplicate.isNotEmpty) continue;

@@ -389,7 +389,7 @@ class Store {
             [c['nama']]
           ]);
           await api.update(spreadsheetId, 'Nasabah!D$existingRow', [
-            [now]
+            [GoogleSheetsSync.dateSerial(now)]
           ]);
           customerSyncIds.add(id);
         }
@@ -399,8 +399,8 @@ class Store {
       customerAdds.add([
         null,
         c['nama'],
-        c['created_at'],
-        c['created_at'],
+        GoogleSheetsSync.dateSerial(c['created_at']),
+        GoogleSheetsSync.dateSerial(c['created_at']),
         null,
         null,
         null,
@@ -481,7 +481,6 @@ class Store {
       if (customerNumberId == null) {
         throw Exception('ID nasabah belum tersinkron. Coba sinkronkan ulang.');
       }
-      final items = WasteItem.decode(t['rincian_sampah']);
       final values = <Object?>[
         t['tipe'],
         customerNumberId,
@@ -493,12 +492,12 @@ class Store {
         t['total_bersih'],
         t['status'],
         t['catatan'],
-        t['tanggal_waktu'],
+        GoogleSheetsSync.dateSerial(t['tanggal_waktu']),
         t['source_device'],
-        now,
+        GoogleSheetsSync.dateSerial(now),
         id,
         t['nasabah_id'],
-        items.map((i) => i.category).join(', '),
+        GoogleSheetsSync.wasteDetails(t['rincian_sampah']),
         t['rincian_sampah'] ?? '',
         t['saldo_sebelum'],
         t['saldo_sesudah'],
@@ -575,9 +574,9 @@ class Store {
           f['mode'],
           f['nilai_baru'],
           f['catatan'],
-          f['diubah_pada'],
+          GoogleSheetsSync.dateSerial(f['diubah_pada']),
           kIsWeb ? 'Web' : 'Android',
-          now,
+          GoogleSheetsSync.dateSerial(now),
           id,
         ]);
       }
@@ -612,7 +611,8 @@ class Store {
           {
             'id': _cell(row, 7),
             'nama': _cell(row, 1),
-            'created_at': _cell(row, 2, now),
+            'created_at':
+                row.length > 2 ? GoogleSheetsSync.dateText(row[2]) ?? now : now,
             'sync_status': 'SYNCED',
           },
           conflictAlgorithm: ConflictAlgorithm.ignore);
@@ -650,10 +650,14 @@ class Store {
             'total_bersih': _integer(row, 8),
             'status': _cell(row, 9, 'AKTIF'),
             'catatan': _cell(row, 10),
-            'tanggal_waktu': _cell(row, 11, now),
+            'tanggal_waktu': row.length > 11
+                ? GoogleSheetsSync.dateText(row[11]) ?? now
+                : now,
             'source_device': _cell(row, 12, 'Android'),
             'sync_status': 'SYNCED',
-            'synced_at': _cell(row, 13, now),
+            'synced_at': row.length > 13
+                ? GoogleSheetsSync.dateText(row[13]) ?? now
+                : now,
             'rincian_sampah': _cell(row, 17),
             'saldo_sebelum': _integer(row, 18),
             'saldo_sesudah': _integer(row, 19),
@@ -683,7 +687,9 @@ class Store {
             'total_bersih': _integer(row, 8),
             'status': _cell(row, 9, 'AKTIF'),
             'catatan': _cell(row, 10),
-            'tanggal_waktu': _cell(row, 11),
+            'tanggal_waktu': row.length > 11
+                ? GoogleSheetsSync.dateText(row[11]) ?? _cell(row, 11)
+                : '',
             'source_device': _cell(row, 12, 'Android'),
             'rincian_sampah': _cell(row, 17),
             if (_cell(row, 18).isNotEmpty) 'saldo_sebelum': _integer(row, 18),
@@ -707,7 +713,8 @@ class Store {
             'mode': _cell(row, 3, 'PERSEN'),
             'nilai_baru': _decimal(row, 4),
             'catatan': _cell(row, 5),
-            'diubah_pada': _cell(row, 6, now),
+            'diubah_pada':
+                row.length > 6 ? GoogleSheetsSync.dateText(row[6]) ?? now : now,
             'sync_status': 'SYNCED',
           },
           conflictAlgorithm: ConflictAlgorithm.ignore);
