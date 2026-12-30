@@ -11,6 +11,8 @@ Pasang Flutter SDK dan Android SDK. Jalankan `flutter pub get`, lalu:
 
 Web menyimpan database lokal di IndexedDB browser. Database Android dan Chrome terpisah; gunakan sinkronisasi Google Sheets agar kedua perangkat berbagi data.
 
+Untuk menjalankan tanpa mode debug, pilih **Bank Sampah Digital (Chrome Release)** atau **Bank Sampah Digital (Android Release)** di Run and Debug VS Code. Untuk menghasilkan berkas web, jalankan `flutter build web --release`. Hasilnya berada di `build/web`.
+
 ## Sudah dibuat
 
 - Halaman login, dashboard, setor, tarik, nasabah/detail saldo, riwayat transaksi, history penarikan permanen, dan pengaturan admin.
@@ -25,4 +27,4 @@ Untuk mengaktifkan akses Google, siapkan OAuth Android client di Google Cloud un
 
 ## Membangun APK
 
-Flutter 3.50.1 digunakan untuk menghasilkan APK debug untuk distribusi internal: jalankan `flutter pub get` lalu `flutter build apk --debug`. Berkas hasil ada di `build/app/outputs/flutter-apk/app-debug.apk`. Konfigurasi Android saat ini masih memakai application ID `com.example.banksampah_digital` dan debug signing; sebelum rilis ke Play Store atau distribusi resmi, tetapkan application ID milik Bank Sampah dan konfigurasi release signing yang aman.
+Jalankan `flutter pub get` lalu `flutter build apk --release`. Berkas hasil ada di `build/app/outputs/flutter-apk/app-release.apk`. Konfigurasi Android saat ini masih memakai application ID `com.example.banksampah_digital` dan debug signing; sebelum rilis ke Play Store atau distribusi resmi, tetapkan application ID milik Bank Sampah dan konfigurasi release signing yang aman.

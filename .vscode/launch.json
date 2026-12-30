@@ -7,6 +7,20 @@
       "type": "dart",
       "deviceId": "chrome",
       "args": ["--web-hostname=localhost", "--web-port=7357"]
+    },
+    {
+      "name": "Bank Sampah Digital (Chrome Release)",
+      "request": "launch",
+      "type": "dart",
+      "deviceId": "chrome",
+      "flutterMode": "release",
+      "args": ["--web-hostname=localhost", "--web-port=7357"]
+    },
+    {
+      "name": "Bank Sampah Digital (Android Release)",
+      "request": "launch",
+      "type": "dart",
+      "flutterMode": "release"
     }
   ]
 }
