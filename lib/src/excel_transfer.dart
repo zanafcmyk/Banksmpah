@@ -54,6 +54,11 @@ class ExcelImportPlan {
     return GoogleSheetsSync.dateText(value);
   }
 
+  static bool _dateOnly(Object? value) =>
+      value is String &&
+      RegExp(r'^(?:\d{2}/\d{2}/\d{4}|\d{4}-\d{2}-\d{2})$')
+          .hasMatch(value.trim());
+
   static ExcelImportPlan read(Uint8List bytes) {
     final workbook = xlsx.Excel.decodeBytes(bytes);
     final plan = ExcelImportPlan();
@@ -120,7 +125,8 @@ class ExcelImportPlan {
             final gross = _number(field(['Nominal Kotor', 'nominal_kotor']));
             final cut =
                 _number(field(['Potongan Admin', 'potongan_admin'])) ?? 0;
-            final date = _date(field(['Tanggal dan Waktu', 'tanggal_waktu']));
+            final dateValue = field(['Tanggal dan Waktu', 'tanggal_waktu']);
+            final date = _date(dateValue);
             final name = text(['Nama Nasabah', 'nasabah_nama']);
             if (!{'SETOR', 'TARIK'}.contains(type) ||
                 !{'', 'AKTIF', 'BATAL'}.contains(status) ||
@@ -153,6 +159,7 @@ class ExcelImportPlan {
               'kg': kg,
               'percent': percent,
               'date': date,
+              'dateOnly': _dateOnly(dateValue),
               'note': text(['Catatan']),
               'device': text(['Perangkat Sumber']).isEmpty
                   ? 'Excel'
@@ -167,7 +174,8 @@ class ExcelImportPlan {
           } else {
             final mode = text(['Mode Baru']).toUpperCase();
             final value = _number(field(['Nilai Baru']));
-            final date = _date(field(['Diubah Pada']));
+            final dateValue = field(['Diubah Pada']);
+            final date = _date(dateValue);
             final oldMode = text(['Mode Sebelumnya']).toUpperCase();
             final oldValue = _number(field(['Nilai Sebelumnya']));
             if (!{'PERSEN', 'TUNAI'}.contains(mode) ||
@@ -187,6 +195,7 @@ class ExcelImportPlan {
               'oldMode': oldMode,
               'oldValue': oldValue,
               'date': date,
+              'dateOnly': _dateOnly(dateValue),
               'note': text(['Catatan'])
             });
           }
@@ -209,8 +218,7 @@ class ExcelTransfer {
   static String _displayDate(DateTime date) {
     final local = date.isUtc ? date.toLocal() : date;
     String two(int n) => n.toString().padLeft(2, '0');
-    return '${two(local.day)}/${two(local.month)}/${local.year} '
-        '${two(local.hour)}:${two(local.minute)}:${two(local.second)}';
+    return '${two(local.day)}/${two(local.month)}/${local.year}';
   }
 
   static xlsx.CellValue? _cell(Object? value) {
@@ -458,6 +466,7 @@ extension ExcelStore on Store {
         final ordered = [
           ...plan.transactions
         ]..sort((a, b) => (a['date'] as String).compareTo(b['date'] as String));
+        final transactionDays = <String, int>{};
         for (final row in ordered) {
           final ref = row['ref'] as String;
           final existing = ref.isEmpty
@@ -477,7 +486,18 @@ extension ExcelStore on Store {
           final type = row['type'] as String;
           final gross = row['gross'] as int;
           final date = row['date'] as String;
-          if (ref.isEmpty) {
+          if (ref.isEmpty && row['dateOnly'] == true) {
+            final day = date.substring(0, 10);
+            final key = jsonEncode([id, type, day, gross]);
+            final occurrence = (transactionDays[key] ?? 0) + 1;
+            transactionDays[key] = occurrence;
+            final matches = await tx.query('transaksi',
+                columns: ['id'],
+                where:
+                    'nasabah_id=? AND tipe=? AND substr(tanggal_waktu,1,10)=? AND nominal_kotor=?',
+                whereArgs: [id, type, day, gross]);
+            if (matches.length >= occurrence) continue;
+          } else if (ref.isEmpty) {
             final duplicate = await tx.query('transaksi',
                 where:
                     'nasabah_id=? AND tipe=? AND substr(tanggal_waktu,1,19)=? AND nominal_kotor=?',
@@ -522,21 +542,34 @@ extension ExcelStore on Store {
           transactionCount++;
         }
 
+        final feeDays = <String, int>{};
         for (final row in plan.fees) {
           final ref = row['ref'] as String;
-          final duplicate = await tx.query('riwayat_admin',
-              where: ref.isEmpty
-                  ? 'substr(diubah_pada,1,19)=? AND mode=? AND nilai_baru=?'
-                  : 'id=?',
-              whereArgs: ref.isEmpty
-                  ? [
-                      (row['date'] as String).substring(0, 19),
-                      row['mode'],
-                      row['value']
-                    ]
-                  : [ref],
-              limit: 1);
-          if (duplicate.isNotEmpty) continue;
+          if (ref.isEmpty && row['dateOnly'] == true) {
+            final day = (row['date'] as String).substring(0, 10);
+            final key = jsonEncode([day, row['mode'], row['value']]);
+            final occurrence = (feeDays[key] ?? 0) + 1;
+            feeDays[key] = occurrence;
+            final matches = await tx.query('riwayat_admin',
+                columns: ['id'],
+                where: 'substr(diubah_pada,1,10)=? AND mode=? AND nilai_baru=?',
+                whereArgs: [day, row['mode'], row['value']]);
+            if (matches.length >= occurrence) continue;
+          } else {
+            final duplicate = await tx.query('riwayat_admin',
+                where: ref.isEmpty
+                    ? 'substr(diubah_pada,1,19)=? AND mode=? AND nilai_baru=?'
+                    : 'id=?',
+                whereArgs: ref.isEmpty
+                    ? [
+                        (row['date'] as String).substring(0, 19),
+                        row['mode'],
+                        row['value']
+                      ]
+                    : [ref],
+                limit: 1);
+            if (duplicate.isNotEmpty) continue;
+          }
           await tx.insert('riwayat_admin', {
             'id': ref.isEmpty ? newId() : ref,
             'mode': row['mode'],
